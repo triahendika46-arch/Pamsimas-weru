@@ -1,6 +1,6 @@
 {
-  "name": "Pamsimas Weru",
-  "description": "Aplikasi pengelolaan air bersih Dusun Weru (PAMSIMAS WERU BY HENDIKA WP) dengan akses terpisah Admin dan Pelanggan, dukungan offline dan sinkronisasi Firebase.",
+  "name": "PAMSIMAS WERU MAJU",
+  "description": "PAMSIMAS WERU MAJU by HENDIKA WP - Sistem administrasi, pencatatan meter, tagihan, pembayaran, keuangan, laporan PDF/Excel, dan portal pelanggan air bersih dengan dukungan online/offline Firebase.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

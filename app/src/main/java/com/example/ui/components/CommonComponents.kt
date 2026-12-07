@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -53,10 +54,13 @@ import com.example.ui.theme.WaterBluePrimary
 fun SyncStatusBanner(
   syncState: SyncMetadataState,
   onSyncClick: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  onConflictClick: (() -> Unit)? = null
 ) {
+  val hasConflicts = syncState.conflictCount > 0
   val bgColor by animateColorAsState(
     targetValue = when {
+      hasConflicts -> StatusUnpaidBg
       !syncState.isOnline -> MaterialTheme.colorScheme.surfaceVariant
       syncState.hasPendingWrites -> StatusPendingBg
       else -> StatusPaidBg
@@ -65,6 +69,7 @@ fun SyncStatusBanner(
   )
   val contentColor by animateColorAsState(
     targetValue = when {
+      hasConflicts -> StatusUnpaidText
       !syncState.isOnline -> MaterialTheme.colorScheme.onSurfaceVariant
       syncState.hasPendingWrites -> StatusPendingText
       else -> StatusPaidText
@@ -72,14 +77,18 @@ fun SyncStatusBanner(
     label = "sync_fg"
   )
   val icon = when {
+    hasConflicts -> Icons.Rounded.Warning
     !syncState.isOnline -> Icons.Rounded.CloudOff
     syncState.hasPendingWrites -> Icons.Rounded.CloudSync
     else -> Icons.Rounded.CloudDone
   }
   val label = when {
-    !syncState.isOnline && syncState.hasPendingWrites -> "Offline • Perubahan tersimpan lokal, tunggu koneksi"
+    hasConflicts -> "${syncState.conflictCount} konflik sinkronisasi perlu ditinjau"
+    !syncState.isOnline && (syncState.hasPendingWrites || syncState.localPendingCount > 0) ->
+      "Offline • ${syncState.localPendingCount.coerceAtLeast(1)} perubahan tersimpan lokal"
     !syncState.isOnline -> "Mode Offline • Menampilkan data tersimpan lokal"
-    syncState.hasPendingWrites -> "Menyinkronkan perubahan ke Firebase..."
+    syncState.hasPendingWrites ->
+      "Menyinkronkan ${if (syncState.localPendingCount > 0) "${syncState.localPendingCount} data " else ""}ke Firebase..."
     syncState.isFromCache -> "Online • Memperbarui dari cache lokal"
     else -> "Online • Tersinkron dengan Firebase"
   }
@@ -90,7 +99,13 @@ fun SyncStatusBanner(
     modifier = modifier
       .fillMaxWidth()
       .testTag("sync_status_banner")
-      .clickable(onClick = onSyncClick)
+      .clickable {
+        if (hasConflicts && onConflictClick != null) {
+          onConflictClick()
+        } else {
+          onSyncClick()
+        }
+      }
   ) {
     Row(
       modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -116,6 +131,20 @@ fun SyncStatusBanner(
           overflow = TextOverflow.Ellipsis
         )
       }
+      if (syncState.localPendingCount > 0 && !hasConflicts) {
+        Surface(
+          color = contentColor.copy(alpha = 0.14f),
+          shape = RoundedCornerShape(50),
+          modifier = Modifier.padding(end = 6.dp)
+        ) {
+          Text(
+            text = "${syncState.localPendingCount}",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+          )
+        }
+      }
       Icon(
         imageVector = Icons.Rounded.Refresh,
         contentDescription = "Sinkronkan sekarang",
@@ -130,9 +159,12 @@ fun SyncStatusBanner(
 fun BillStatusPill(status: String, modifier: Modifier = Modifier) {
   val (bg, fg, text) = when (status) {
     "lunas" -> Triple(StatusPaidBg, StatusPaidText, "Lunas")
+    "lebih_bayar" -> Triple(StatusPaidBg, StatusPaidText, "Lebih Bayar")
+    "kurang_bayar", "dibayar_sebagian" -> Triple(StatusPendingBg, StatusPendingText, "Kurang Bayar")
     "menunggu_verifikasi" -> Triple(StatusPendingBg, StatusPendingText, "Menunggu Verifikasi")
+    "terlambat" -> Triple(StatusUnpaidBg, StatusUnpaidText, "Terlambat")
     "ditolak" -> Triple(StatusUnpaidBg, StatusUnpaidText, "Ditolak")
-    else -> Triple(StatusUnpaidBg, StatusUnpaidText, "Belum Bayar")
+    else -> Triple(StatusUnpaidBg, StatusUnpaidText, "Belum Lunas")
   }
   Surface(
     color = bg,

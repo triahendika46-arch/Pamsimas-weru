@@ -54,7 +54,9 @@ val DarkOutline = Color(0xFF334966)
 // Semantic Status Colors
 val StatusPaidBg = Color(0xFFDCFCE7)
 val StatusPaidText = Color(0xFF0D7A47)
-val StatusPendingBg = Color(0xFFFEF3C7)
-val StatusPendingText = Color(0xFFB45309)
+val StatusPendingBg = Color(0xFFFFEDD5)
+val StatusPendingText = Color(0xFFC2410C)
+val StatusWarningOrange = Color(0xFFEA580C)
 val StatusUnpaidBg = Color(0xFFFEE2E2)
 val StatusUnpaidText = Color(0xFFB91C1C)
+

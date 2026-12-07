@@ -23,13 +23,45 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    function isActiveUserAccount() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (
-          request.auth.token.email_verified == true &&
-          request.auth.token.email == 'tria.hendika46@admin.smp.belajar.id'
-        )
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('aktif', true) == true
+      );
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.get('email_verified', false) == true &&
+        request.auth.token.get('email', '') is string &&
+        request.auth.token.get('email', '').lower() in [
+          'hendikasachio@gmail.com',
+          'tria.hendika46@admin.smp.belajar.id'
+        ];
+    }
+
+    function isActiveAdminDoc() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('aktif', true) == true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', 'admin') in ['admin', 'admin_super', 'super_admin'];
+    }
+
+    function isAdminSuper() {
+      return isBootstrapSuperAdmin() || (
+        isActiveAdminDoc() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', 'admin') in ['admin_super', 'super_admin']
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrapSuperAdmin() || isActiveAdminDoc();
+    }
+
+    function adminHasFlag(flagName, defaultVal) {
+      return isAdminSuper() || (
+        isActiveAdminDoc() &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get(flagName, defaultVal) == true
       );
     }
 
@@ -37,8 +69,11 @@ service cloud.firestore {
       return isSignedIn() && (
         data.customerOwnerUid == request.auth.uid ||
         (
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
           request.auth.token.email_verified == true &&
-          data.customerEmail == request.auth.token.email
+          data.customerEmail != '' &&
+          data.customerEmail == request.auth.token.email.lower()
         )
       );
     }
@@ -47,14 +82,68 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
+    function isBoundedStringList(lst, maxLen) {
+      return lst is list && lst.size() <= maxLen && (lst.size() == 0 || (lst[0] is string && lst[0].size() <= 600));
+    }
+
+    function isBoundedTierList(lst, minLen, maxLen) {
+      return lst is list &&
+             lst.size() >= minLen &&
+             lst.size() <= maxLen &&
+             (lst.size() == 0 || (
+               lst[0] is map &&
+               lst[0].get('minM3', 1) is int &&
+               lst[0].get('minM3', 1) >= 1 &&
+               lst[0].get('tarifPerM3', 0) is int &&
+               lst[0].get('tarifPerM3', 0) >= 0 &&
+               lst[0].get('biayaTambahan', 0) is int &&
+               lst[0].get('biayaTambahan', 0) >= 0
+             ));
+    }
+
     // --- Entity Validation Helpers ---
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'nama', 'role', 'aktif', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'username', 'email', 'nama', 'role', 'customerId', 'noPelanggan', 'aktif', 'createdAt', 'updatedAt']) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.get('username', '') is string && data.get('username', '').size() <= 40 &&
+             data.email is string && data.email.size() <= 120 &&
+             data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 80 &&
+             data.role in ['admin_super', 'super_admin', 'admin', 'pelanggan', 'customer'] &&
+             data.get('customerId', '') is string && data.get('customerId', '').size() <= 128 &&
+             data.get('noPelanggan', '') is string && data.get('noPelanggan', '').size() <= 30 &&
+             data.aktif is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'nama', 'createdAt']) &&
-             data.keys().hasOnly(['uid', 'email', 'nama', 'createdAt']) &&
+             data.keys().hasOnly([
+               'uid', 'username', 'email', 'nama', 'noHp', 'alamat', 'role', 'aktif',
+               'izinKelolaPelanggan', 'izinEditPelanggan', 'izinHapusPelanggan',
+               'izinCatatMeter', 'izinBuatTagihan', 'izinInputPembayaran',
+               'izinLaporan', 'izinKeuangan', 'createdAt', 'updatedAt'
+             ]) &&
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.get('username', '') is string && data.get('username', '').size() <= 40 &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
              data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 80 &&
-             isValidTimestamp(data.createdAt);
+             data.get('noHp', '') is string && data.get('noHp', '').size() <= 25 &&
+             data.get('alamat', '') is string && data.get('alamat', '').size() <= 200 &&
+             data.get('role', 'admin') in ['admin', 'admin_super', 'super_admin'] &&
+             data.get('aktif', true) is bool &&
+             data.get('izinKelolaPelanggan', true) is bool &&
+             data.get('izinEditPelanggan', true) is bool &&
+             data.get('izinHapusPelanggan', false) is bool &&
+             data.get('izinCatatMeter', true) is bool &&
+             data.get('izinBuatTagihan', true) is bool &&
+             data.get('izinInputPembayaran', true) is bool &&
+             data.get('izinLaporan', true) is bool &&
+             data.get('izinKeuangan', false) is bool &&
+             isValidTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || data.updatedAt == null || isValidTimestamp(data.updatedAt));
     }
 
     function isValidCustomer(data) {
@@ -64,14 +153,16 @@ service cloud.firestore {
                'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'nama', 'noMeter', 'alamat', 'rtRw', 'noHp',
+               'nama', 'noMeter', 'username', 'alamat', 'rtRw', 'golongan', 'noHp',
                'emailPelanggan', 'ownerUid', 'aktif', 'meterTerakhir',
                'createdAt', 'updatedAt'
              ]) &&
              data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 80 &&
              data.noMeter is string && data.noMeter.size() >= 2 && data.noMeter.size() <= 30 &&
+             data.get('username', '') is string && data.get('username', '').size() <= 40 &&
              data.alamat is string && data.alamat.size() <= 200 &&
              data.rtRw is string && data.rtRw.size() <= 30 &&
+             data.get('golongan', 'rumah_tangga') in ['rumah_tangga', 'usaha', 'sosial', 'khusus'] &&
              data.noHp is string && data.noHp.size() <= 25 &&
              data.emailPelanggan is string && data.emailPelanggan.size() <= 120 &&
              data.ownerUid is string && data.ownerUid.size() <= 128 &&
@@ -88,7 +179,7 @@ service cloud.firestore {
                'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'uid', 'email', 'nama', 'noMeter', 'alamat',
+               'uid', 'email', 'nama', 'noMeter', 'username', 'alamat',
                'rtRw', 'noHp', 'status', 'catatanAdmin',
                'createdAt', 'updatedAt'
              ]) &&
@@ -96,6 +187,7 @@ service cloud.firestore {
              data.email is string && data.email.size() <= 120 &&
              data.nama is string && data.nama.size() >= 2 && data.nama.size() <= 80 &&
              data.noMeter is string && data.noMeter.size() <= 30 &&
+             data.get('username', '') is string && data.get('username', '').size() <= 40 &&
              data.alamat is string && data.alamat.size() <= 200 &&
              data.rtRw is string && data.rtRw.size() <= 30 &&
              data.noHp is string && data.noHp.size() <= 25 &&
@@ -113,7 +205,8 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'customerId', 'customerNama', 'noMeter', 'customerOwnerUid', 'customerEmail',
-               'periode', 'meterAwal', 'meterAkhir', 'pemakaian', 'catatan',
+               'periode', 'bulan', 'tahun', 'meterAwal', 'meterAkhir', 'pemakaian',
+               'tanggalCatat', 'namaPetugas', 'catatan', 'isKoreksi', 'catatanAudit',
                'dicatatOlehUid', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.customerId) &&
@@ -122,9 +215,18 @@ service cloud.firestore {
              data.customerOwnerUid is string && data.customerOwnerUid.size() <= 128 &&
              data.customerEmail is string && data.customerEmail.size() <= 120 &&
              data.periode is string && data.periode.matches('^\\d{4}-\\d{2}$') &&
+             data.get('bulan', 1) is int && data.get('bulan', 1) >= 1 && data.get('bulan', 1) <= 12 &&
+             data.get('tahun', 2026) is int && data.get('tahun', 2026) >= 2020 && data.get('tahun', 2026) <= 2100 &&
              data.meterAwal is int && data.meterAwal >= 0 &&
-             data.meterAkhir is int && data.meterAkhir >= data.meterAwal &&
-             data.pemakaian is int && data.pemakaian == (data.meterAkhir - data.meterAwal) &&
+             data.meterAkhir is int && data.meterAkhir >= 0 &&
+             data.get('isKoreksi', false) is bool &&
+             data.get('catatanAudit', '') is string && data.get('catatanAudit', '').size() <= 250 &&
+             (
+               (data.meterAkhir >= data.meterAwal && data.pemakaian == (data.meterAkhir - data.meterAwal)) ||
+               (data.get('isKoreksi', false) == true && data.get('catatanAudit', '').size() >= 5 && data.pemakaian == 0)
+             ) &&
+             data.get('tanggalCatat', '') is string && data.get('tanggalCatat', '').size() <= 30 &&
+             data.get('namaPetugas', '') is string && data.get('namaPetugas', '').size() <= 80 &&
              data.catatan is string && data.catatan.size() <= 200 &&
              data.dicatatOlehUid is string && data.dicatatOlehUid.size() >= 1 && data.dicatatOlehUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
@@ -132,39 +234,40 @@ service cloud.firestore {
     }
 
     function isValidBill(data) {
-      return data.keys().hasAll([
-               'customerId', 'customerNama', 'noMeter', 'rtRw', 'customerOwnerUid', 'customerEmail',
-               'readingId', 'periode', 'meterAwal', 'meterAkhir', 'pemakaian',
-               'tarifPerM3', 'biayaPemakaian', 'biayaBeban', 'totalTagihan',
+      return data.keys().hasOnly([
+               'customerId', 'customerNama', 'noMeter', 'rtRw', 'alamat', 'customerOwnerUid', 'customerEmail',
+               'readingId', 'periode', 'bulan', 'tahun', 'meterAwal', 'meterAkhir', 'pemakaian',
+               'tarifPerM3', 'biayaPemakaian', 'biayaBeban', 'biayaTambahan', 'namaGolonganTarif', 'totalTagihan',
+               'jumlahDibayar', 'sisaTagihan', 'jatuhTempo',
                'status', 'metodePembayaran', 'namaPengirimTransfer', 'bankPengirim',
                'catatanTransfer', 'proofImageBase64', 'alasanPenolakan', 'nomorKuitansi',
-               'diverifikasiOleh', 'createdAt', 'updatedAt'
-             ]) &&
-             data.keys().hasOnly([
-               'customerId', 'customerNama', 'noMeter', 'rtRw', 'customerOwnerUid', 'customerEmail',
-               'readingId', 'periode', 'meterAwal', 'meterAkhir', 'pemakaian',
-               'tarifPerM3', 'biayaPemakaian', 'biayaBeban', 'totalTagihan',
-               'status', 'metodePembayaran', 'namaPengirimTransfer', 'bankPengirim',
-               'catatanTransfer', 'proofImageBase64', 'alasanPenolakan', 'nomorKuitansi',
-               'dibayarPada', 'diverifikasiOleh', 'createdAt', 'updatedAt'
+               'dibayarPada', 'diverifikasiOleh', 'riwayatPerubahan', 'createdAt', 'updatedAt'
              ]) &&
              isValidId(data.customerId) &&
              data.customerNama is string && data.customerNama.size() >= 2 && data.customerNama.size() <= 80 &&
              data.noMeter is string && data.noMeter.size() >= 2 && data.noMeter.size() <= 30 &&
              data.rtRw is string && data.rtRw.size() <= 30 &&
+             (!('alamat' in data) || (data.alamat is string && data.alamat.size() <= 200)) &&
              data.customerOwnerUid is string && data.customerOwnerUid.size() <= 128 &&
              data.customerEmail is string && data.customerEmail.size() <= 120 &&
              isValidId(data.readingId) &&
              data.periode is string && data.periode.matches('^\\d{4}-\\d{2}$') &&
+             (!('bulan' in data) || (data.bulan is int && data.bulan >= 1 && data.bulan <= 12)) &&
+             (!('tahun' in data) || (data.tahun is int && data.tahun >= 2020 && data.tahun <= 2100)) &&
              data.meterAwal is int && data.meterAwal >= 0 &&
-             data.meterAkhir is int && data.meterAkhir >= data.meterAwal &&
-             data.pemakaian is int && data.pemakaian == (data.meterAkhir - data.meterAwal) &&
-             data.tarifPerM3 is int && data.tarifPerM3 == 2000 &&
-             data.biayaPemakaian is int && data.biayaPemakaian == (data.pemakaian * 2000) &&
-             data.biayaBeban is int && data.biayaBeban == (data.pemakaian < 8 ? 5000 : 0) &&
+             data.meterAkhir is int && data.meterAkhir >= 0 &&
+             data.pemakaian is int && data.pemakaian >= 0 &&
+             data.tarifPerM3 is int && data.tarifPerM3 >= 0 && data.tarifPerM3 <= 100000 &&
+             data.biayaPemakaian is int && data.biayaPemakaian == (data.pemakaian * data.tarifPerM3) &&
+             data.biayaBeban is int && data.biayaBeban >= 0 && data.biayaBeban <= 500000 &&
+             (!('biayaTambahan' in data) || (data.biayaTambahan is int && data.biayaTambahan == data.biayaBeban)) &&
+             (!('namaGolonganTarif' in data) || (data.namaGolonganTarif is string && data.namaGolonganTarif.size() <= 80)) &&
              data.totalTagihan is int && data.totalTagihan == (data.biayaPemakaian + data.biayaBeban) &&
-             data.status in ['belum_bayar', 'menunggu_verifikasi', 'lunas', 'ditolak'] &&
-             data.metodePembayaran in ['', 'tunai', 'transfer'] &&
+             (!('jumlahDibayar' in data) || (data.jumlahDibayar is int && data.jumlahDibayar >= 0 && data.jumlahDibayar <= data.totalTagihan)) &&
+             (!('sisaTagihan' in data) || (data.sisaTagihan is int && data.sisaTagihan >= 0 && data.sisaTagihan <= data.totalTagihan)) &&
+             (!('jatuhTempo' in data) || (data.jatuhTempo is string && data.jatuhTempo.size() <= 20)) &&
+             data.status in ['belum_bayar', 'dibayar_sebagian', 'menunggu_verifikasi', 'lunas', 'terlambat', 'ditolak'] &&
+             data.metodePembayaran in ['', 'tunai', 'transfer', 'lainnya'] &&
              data.namaPengirimTransfer is string && data.namaPengirimTransfer.size() <= 80 &&
              data.bankPengirim is string && data.bankPengirim.size() <= 50 &&
              data.catatanTransfer is string && data.catatanTransfer.size() <= 200 &&
@@ -173,6 +276,7 @@ service cloud.firestore {
              data.nomorKuitansi is string && data.nomorKuitansi.size() <= 40 &&
              (!('dibayarPada' in data) || data.dibayarPada == null || isValidTimestamp(data.dibayarPada)) &&
              data.diverifikasiOleh is string && data.diverifikasiOleh.size() <= 80 &&
+             (!('riwayatPerubahan' in data) || isBoundedStringList(data.riwayatPerubahan, 30)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -186,12 +290,14 @@ service cloud.firestore {
                'catatan', 'proofImageBase64', 'diverifikasiOleh', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'billId', 'customerId', 'customerNama', 'noMeter', 'customerOwnerUid', 'customerEmail',
+               'clientTxId', 'billId', 'customerId', 'customerNama', 'noMeter', 'customerOwnerUid', 'customerEmail',
                'periode', 'pemakaian', 'meterAwal', 'meterAkhir',
                'biayaPemakaian', 'biayaBeban', 'jumlahBayar',
-               'metode', 'status', 'nomorKuitansi', 'namaPengirim', 'bankPengirim',
-               'catatan', 'proofImageBase64', 'diverifikasiOleh', 'createdAt', 'updatedAt'
+               'metode', 'jenisPembayaran', 'status', 'nomorKuitansi', 'tanggalBayar', 'namaPetugas',
+               'namaPengirim', 'bankPengirim', 'catatan', 'proofImageBase64',
+               'diverifikasiOleh', 'createdAt', 'updatedAt'
              ]) &&
+             data.get('clientTxId', '') is string && data.get('clientTxId', '').size() <= 100 &&
              isValidId(data.billId) &&
              isValidId(data.customerId) &&
              data.customerNama is string && data.customerNama.size() >= 2 && data.customerNama.size() <= 80 &&
@@ -201,13 +307,16 @@ service cloud.firestore {
              data.periode is string && data.periode.matches('^\\d{4}-\\d{2}$') &&
              data.pemakaian is int && data.pemakaian >= 0 &&
              data.meterAwal is int && data.meterAwal >= 0 &&
-             data.meterAkhir is int && data.meterAkhir >= data.meterAwal &&
+             data.meterAkhir is int && data.meterAkhir >= 0 &&
              data.biayaPemakaian is int && data.biayaPemakaian >= 0 &&
              data.biayaBeban is int && data.biayaBeban >= 0 &&
-             data.jumlahBayar is int && data.jumlahBayar == (data.biayaPemakaian + data.biayaBeban) &&
-             data.metode in ['tunai', 'transfer'] &&
+             data.jumlahBayar is int && data.jumlahBayar > 0 && data.jumlahBayar <= 100000000 &&
+             data.metode in ['tunai', 'transfer', 'lainnya'] &&
+             data.get('jenisPembayaran', 'penuh') in ['penuh', 'sebagian', 'tunggakan'] &&
              data.status in ['menunggu_verifikasi', 'lunas', 'ditolak'] &&
              data.nomorKuitansi is string && data.nomorKuitansi.size() <= 40 &&
+             data.get('tanggalBayar', '') is string && data.get('tanggalBayar', '').size() <= 40 &&
+             data.get('namaPetugas', '') is string && data.get('namaPetugas', '').size() <= 80 &&
              data.namaPengirim is string && data.namaPengirim.size() <= 80 &&
              data.bankPengirim is string && data.bankPengirim.size() <= 50 &&
              data.catatan is string && data.catatan.size() <= 200 &&
@@ -217,62 +326,250 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidAppConfig(data) {
+    function isValidIncome(data) {
+      return data.keys().hasAll([
+               'sumber', 'nominal', 'tanggal', 'periode', 'keterangan',
+               'dicatatOlehUid', 'dicatatOlehNama', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'sumber', 'paymentId', 'billId', 'customerId', 'customerNama',
+               'nominal', 'tanggal', 'periode', 'keterangan',
+               'dicatatOlehUid', 'dicatatOlehNama', 'createdAt', 'updatedAt'
+             ]) &&
+             data.sumber in ['tagihan_air', 'lainnya'] &&
+             data.get('paymentId', '') is string && data.get('paymentId', '').size() <= 128 &&
+             data.get('billId', '') is string && data.get('billId', '').size() <= 128 &&
+             data.get('customerId', '') is string && data.get('customerId', '').size() <= 128 &&
+             data.get('customerNama', '') is string && data.get('customerNama', '').size() <= 80 &&
+             data.nominal is int && data.nominal > 0 && data.nominal <= 500000000 &&
+             data.tanggal is string && data.tanggal.size() >= 4 && data.tanggal.size() <= 30 &&
+             data.periode is string && data.periode.matches('^\\d{4}-\\d{2}$') &&
+             data.keterangan is string && data.keterangan.size() >= 1 && data.keterangan.size() <= 250 &&
+             data.dicatatOlehUid is string && data.dicatatOlehUid.size() >= 1 && data.dicatatOlehUid.size() <= 128 &&
+             data.dicatatOlehNama is string && data.dicatatOlehNama.size() >= 1 && data.dicatatOlehNama.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+               'kategori', 'nominal', 'tanggal', 'periode', 'keterangan',
+               'buktiBase64', 'dicatatOlehUid', 'dicatatOlehNama', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'kategori', 'nominal', 'tanggal', 'periode', 'keterangan',
+               'buktiBase64', 'dicatatOlehUid', 'dicatatOlehNama', 'createdAt', 'updatedAt'
+             ]) &&
+             data.kategori in ['perlengkapan', 'perawatan', 'operasional', 'gaji_petugas', 'lainnya'] &&
+             data.nominal is int && data.nominal > 0 && data.nominal <= 500000000 &&
+             data.tanggal is string && data.tanggal.size() >= 4 && data.tanggal.size() <= 30 &&
+             data.periode is string && data.periode.matches('^\\d{4}-\\d{2}$') &&
+             data.keterangan is string && data.keterangan.size() >= 1 && data.keterangan.size() <= 250 &&
+             data.buktiBase64 is string && data.buktiBase64.size() <= 350000 &&
+             data.dicatatOlehUid is string && data.dicatatOlehUid.size() >= 1 && data.dicatatOlehUid.size() <= 128 &&
+             data.dicatatOlehNama is string && data.dicatatOlehNama.size() >= 1 && data.dicatatOlehNama.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppSettings(data) {
       return data.keys().hasAll([
                'namaBank', 'nomorRekening', 'atasNama', 'kontakAdmin', 'catatanPembayaran', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'namaBank', 'nomorRekening', 'atasNama', 'kontakAdmin', 'catatanPembayaran', 'updatedAt'
+               'namaAplikasi', 'namaPengelola', 'tarifPerM3', 'biayaTambahan',
+               'biayaTambahanNolM3', 'tariffTiers', 'tanggalMulaiBerlakuTarif',
+               'tariffTiersBerikutnya', 'biayaTambahanNolM3Berikutnya', 'tanggalBerikutnyaMulaiBerlaku',
+               'terapkanBiayaTambahanSemua', 'modeBiayaTambahan', 'golonganTargetBiaya',
+               'batasPemakaianBeban', 'periodeMulaiBerlaku',
+               'tarifBerikutnyaPerM3', 'biayaTambahanBerikutnya', 'modeBiayaTambahanBerikutnya',
+               'golonganTargetBerikutnya', 'periodeBerikutnyaMulaiBerlaku', 'riwayatTarif',
+               'tanggalJatuhTempo', 'saldoAwal',
+               'namaBank', 'nomorRekening', 'atasNama', 'kontakAdmin',
+               'catatanPembayaran', 'lastBackupInfo', 'updatedAt'
              ]) &&
+             data.get('namaAplikasi', '') is string && data.get('namaAplikasi', '').size() <= 80 &&
+             data.get('namaPengelola', '') is string && data.get('namaPengelola', '').size() <= 80 &&
+             data.get('tarifPerM3', 2000) is int && data.get('tarifPerM3', 2000) >= 0 && data.get('tarifPerM3', 2000) <= 100000 &&
+             data.get('biayaTambahan', 0) is int && data.get('biayaTambahan', 0) >= 0 && data.get('biayaTambahan', 0) <= 500000 &&
+             data.get('biayaTambahanNolM3', 0) is int && data.get('biayaTambahanNolM3', 0) >= 0 && data.get('biayaTambahanNolM3', 0) <= 500000 &&
+             (!('tariffTiers' in data) || isBoundedTierList(data.tariffTiers, 1, 15)) &&
+             data.get('tanggalMulaiBerlakuTarif', '') is string && data.get('tanggalMulaiBerlakuTarif', '').size() <= 15 &&
+             (!('tariffTiersBerikutnya' in data) || isBoundedTierList(data.tariffTiersBerikutnya, 0, 15)) &&
+             data.get('biayaTambahanNolM3Berikutnya', 0) is int && data.get('biayaTambahanNolM3Berikutnya', 0) >= 0 && data.get('biayaTambahanNolM3Berikutnya', 0) <= 500000 &&
+             data.get('tanggalBerikutnyaMulaiBerlaku', '') is string && data.get('tanggalBerikutnyaMulaiBerlaku', '').size() <= 15 &&
+             data.get('terapkanBiayaTambahanSemua', false) is bool &&
+             data.get('modeBiayaTambahan', 'bertingkat') in ['bertingkat', 'semua', 'dibawah_batas', 'golongan_tertentu', 'tidak_ada'] &&
+             isBoundedStringList(data.get('golonganTargetBiaya', []), 10) &&
+             data.get('batasPemakaianBeban', 8) is int && data.get('batasPemakaianBeban', 8) >= 0 && data.get('batasPemakaianBeban', 8) <= 1000 &&
+             data.get('periodeMulaiBerlaku', '') is string && data.get('periodeMulaiBerlaku', '').size() <= 15 &&
+             data.get('tarifBerikutnyaPerM3', 0) is int && data.get('tarifBerikutnyaPerM3', 0) >= 0 && data.get('tarifBerikutnyaPerM3', 0) <= 100000 &&
+             data.get('biayaTambahanBerikutnya', 0) is int && data.get('biayaTambahanBerikutnya', 0) >= 0 && data.get('biayaTambahanBerikutnya', 0) <= 500000 &&
+             data.get('modeBiayaTambahanBerikutnya', '') in ['', 'bertingkat', 'semua', 'dibawah_batas', 'golongan_tertentu', 'tidak_ada'] &&
+             isBoundedStringList(data.get('golonganTargetBerikutnya', []), 10) &&
+             data.get('periodeBerikutnyaMulaiBerlaku', '') is string && data.get('periodeBerikutnyaMulaiBerlaku', '').size() <= 15 &&
+             isBoundedStringList(data.get('riwayatTarif', []), 40) &&
+             data.get('tanggalJatuhTempo', 15) is int && data.get('tanggalJatuhTempo', 15) >= 1 && data.get('tanggalJatuhTempo', 15) <= 28 &&
+             data.get('saldoAwal', 0) is int && data.get('saldoAwal', 0) >= -1000000000 && data.get('saldoAwal', 0) <= 1000000000 &&
              data.namaBank is string && data.namaBank.size() <= 60 &&
              data.nomorRekening is string && data.nomorRekening.size() <= 40 &&
              data.atasNama is string && data.atasNama.size() <= 80 &&
              data.kontakAdmin is string && data.kontakAdmin.size() <= 40 &&
              data.catatanPembayaran is string && data.catatanPembayaran.size() <= 250 &&
+             data.get('lastBackupInfo', '') is string && data.get('lastBackupInfo', '').size() <= 120 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll([
+               'judul', 'isi', 'prioritas', 'aktif', 'tanggal',
+               'dibuatOlehUid', 'dibuatOlehNama', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'judul', 'isi', 'prioritas', 'aktif', 'tanggal',
+               'dibuatOlehUid', 'dibuatOlehNama', 'createdAt', 'updatedAt'
+             ]) &&
+             data.judul is string && data.judul.size() >= 2 && data.judul.size() <= 100 &&
+             data.isi is string && data.isi.size() >= 2 && data.isi.size() <= 600 &&
+             data.prioritas in ['info', 'penting', 'darurat'] &&
+             data.aktif is bool &&
+             data.tanggal is string && data.tanggal.size() <= 30 &&
+             data.dibuatOlehUid is string && data.dibuatOlehUid.size() >= 1 && data.dibuatOlehUid.size() <= 128 &&
+             data.dibuatOlehNama is string && data.dibuatOlehNama.size() >= 1 && data.dibuatOlehNama.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+               'actorUid', 'actorEmail', 'actorNama', 'actorRole',
+               'aksi', 'targetCollection', 'targetId', 'detail', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'actorUid', 'actorEmail', 'actorNama', 'actorRole',
+               'aksi', 'targetCollection', 'targetId', 'detail', 'createdAt'
+             ]) &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorEmail is string && data.actorEmail.size() <= 120 &&
+             data.actorNama is string && data.actorNama.size() <= 80 &&
+             data.actorRole is string && data.actorRole.size() <= 30 &&
+             data.aksi is string && data.aksi.size() >= 2 && data.aksi.size() <= 80 &&
+             data.targetCollection is string && data.targetCollection.size() <= 50 &&
+             data.targetId is string && data.targetId.size() <= 128 &&
+             data.detail is string && data.detail.size() <= 400 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSyncQueueItem(data) {
+      return data.keys().hasAll([
+               'txId', 'actorUid', 'jenisOperasi', 'targetCollection',
+               'targetId', 'summary', 'status', 'createdAtMillis', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'txId', 'actorUid', 'jenisOperasi', 'targetCollection',
+               'targetId', 'summary', 'expectedRemoteUpdatedAtMillis', 'payloadJson',
+               'status', 'conflictNote', 'remoteSummary', 'createdAtMillis', 'updatedAt'
+             ]) &&
+             data.txId is string && data.txId.size() >= 2 && data.txId.size() <= 128 &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.jenisOperasi is string && data.jenisOperasi.size() <= 40 &&
+             data.targetCollection is string && data.targetCollection.size() <= 50 &&
+             data.targetId is string && data.targetId.size() <= 128 &&
+             data.summary is string && data.summary.size() <= 200 &&
+             (!('expectedRemoteUpdatedAtMillis' in data) || data.expectedRemoteUpdatedAtMillis is int) &&
+             data.get('payloadJson', '') is string && data.get('payloadJson', '').size() <= 10000 &&
+             data.status in ['pending', 'synced', 'conflict', 'failed'] &&
+             data.get('conflictNote', '') is string && data.get('conflictNote', '').size() <= 250 &&
+             data.get('remoteSummary', '') is string && data.get('remoteSummary', '').size() <= 250 &&
+             data.createdAtMillis is int &&
              isValidTimestamp(data.updatedAt);
     }
 
     // --- Collection Rules ---
 
-    // 1. Admins
+    // 1. Users
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdminSuper());
+      allow list: if isAdminSuper() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(uid) && isValidUserProfile(incoming()) &&
+                       incoming().uid == uid && (
+        isAdminSuper() ||
+        (request.auth.uid == uid && incoming().role in ['pelanggan', 'customer'] && incoming().aktif == true)
+      );
+      allow update: if isSignedIn() && isValidId(uid) && isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt && (
+        isAdminSuper() ||
+        (
+          adminHasFlag('izinEditPelanggan', true) &&
+          existing().role in ['pelanggan', 'customer'] &&
+          incoming().role == existing().role &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['aktif', 'nama', 'username', 'customerId', 'noPelanggan', 'updatedAt'])
+        ) ||
+        (
+          request.auth.uid == uid &&
+          existing().aktif == true &&
+          incoming().role == existing().role &&
+          incoming().aktif == existing().aktif &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'username', 'email', 'customerId', 'noPelanggan', 'updatedAt'])
+        )
+      );
+      allow delete: if isAdminSuper() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // 2. Admins (Only Admin Super can manage Admin/Admin Super accounts)
     match /admins/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().uid == uid;
-      allow update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(uid);
+      allow create: if isAdminSuper() && isValidId(uid) && isValidAdminUser(incoming()) && incoming().uid == uid;
+      allow update: if isAdminSuper() && isValidId(uid) && isValidAdminUser(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isAdminSuper() && isValidId(uid) && uid != request.auth.uid;
     }
 
-    // 2. Customers
+    // 3. Customers
     match /customers/{customerId} {
       allow get: if isValidId(customerId) && (
         isAdmin() ||
         (isSignedIn() && (
           existing().ownerUid == request.auth.uid ||
-          (request.auth.token.email_verified == true && existing().emailPelanggan == request.auth.token.email)
+          (
+            'email' in request.auth.token &&
+            request.auth.token.email is string &&
+            request.auth.token.email_verified == true &&
+            existing().emailPelanggan != '' &&
+            existing().emailPelanggan == request.auth.token.email.lower()
+          )
         ))
       );
       allow list: if isAdmin() || (
         isSignedIn() && (
           resource.data.ownerUid == request.auth.uid ||
-          (request.auth.token.email_verified == true && resource.data.emailPelanggan == request.auth.token.email)
+          (
+            'email' in request.auth.token &&
+            request.auth.token.email is string &&
+            request.auth.token.email_verified == true &&
+            resource.data.emailPelanggan != '' &&
+            resource.data.emailPelanggan == request.auth.token.email.lower()
+          )
         )
       );
-      allow create: if isAdmin() && isValidId(customerId) && isValidCustomer(incoming());
+      allow create: if adminHasFlag('izinKelolaPelanggan', true) && isValidId(customerId) && isValidCustomer(incoming());
       allow update: if isValidId(customerId) && isValidCustomer(incoming()) &&
                        incoming().createdAt == existing().createdAt && (
-        isAdmin() ||
+        adminHasFlag('izinEditPelanggan', true) ||
         (
-          isSignedIn() && (
-            // Customer claiming an unlinked record that matches their verified email
+          isActiveUserAccount() && existing().aktif == true && (
             (
               existing().ownerUid == '' &&
-              request.auth.token.email_verified == true &&
-              existing().emailPelanggan == request.auth.token.email &&
+              request.auth.token.get('email_verified', false) == true &&
+              request.auth.token.get('email', '') is string &&
+              existing().emailPelanggan != '' &&
+              existing().emailPelanggan == request.auth.token.get('email', '').lower() &&
               incoming().ownerUid == request.auth.uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'noHp', 'alamat', 'updatedAt'])
             ) ||
-            // Already linked customer updating their contact details only
             (
               existing().ownerUid == request.auth.uid &&
               incoming().ownerUid == existing().ownerUid &&
@@ -281,14 +578,14 @@ service cloud.firestore {
           )
         )
       );
-      allow delete: if isAdmin() && isValidId(customerId);
+      allow delete: if adminHasFlag('izinHapusPelanggan', false) && isValidId(customerId);
     }
 
-    // 3. Customer Activation Requests
+    // 4. Customer Activation Requests
     match /customer_requests/{uid} {
       allow get: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isSignedIn() && isValidId(uid) && request.auth.uid == uid &&
+      allow create: if isActiveUserAccount() && isValidId(uid) && request.auth.uid == uid &&
                        isValidCustomerRequest(incoming()) &&
                        incoming().uid == request.auth.uid &&
                        incoming().status == 'menunggu';
@@ -297,61 +594,76 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt && (
         isAdmin() ||
         (
-          isSignedIn() && request.auth.uid == uid &&
+          isActiveUserAccount() && request.auth.uid == uid &&
           existing().status != 'disetujui' &&
           incoming().status == 'menunggu' &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'noMeter', 'alamat', 'rtRw', 'noHp', 'status', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'noMeter', 'username', 'alamat', 'rtRw', 'noHp', 'status', 'updatedAt'])
         )
       );
       allow delete: if isValidId(uid) && (isAdmin() || (isSignedIn() && request.auth.uid == uid));
     }
 
-    // 4. Meter Readings
+    // 5. Meter Readings
     match /meter_readings/{readingId} {
-      allow get: if isValidId(readingId) && (isAdmin() || isCustomerRecordOwner(existing()));
-      allow list: if isAdmin() || isCustomerRecordOwner(resource.data);
-      allow create: if isAdmin() && isValidId(readingId) && isValidMeterReading(incoming()) &&
+      allow get: if isValidId(readingId) && (isAdmin() || (isActiveUserAccount() && isCustomerRecordOwner(existing())));
+      allow list: if isAdmin() || (isActiveUserAccount() && isCustomerRecordOwner(resource.data));
+      allow create: if adminHasFlag('izinCatatMeter', true) && isValidId(readingId) && isValidMeterReading(incoming()) &&
                        exists(/databases/$(database)/documents/customers/$(incoming().customerId));
-      allow update: if isAdmin() && isValidId(readingId) && isValidMeterReading(incoming()) &&
+      allow update: if adminHasFlag('izinCatatMeter', true) && isValidId(readingId) && isValidMeterReading(incoming()) &&
                        incoming().customerId == existing().customerId &&
                        incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(readingId);
+      allow delete: if isAdminSuper() && isValidId(readingId);
     }
 
-    // 5. Bills
+    // 6. Bills
     match /bills/{billId} {
-      allow get: if isValidId(billId) && (isAdmin() || isCustomerRecordOwner(existing()));
-      allow list: if isAdmin() || isCustomerRecordOwner(resource.data);
-      allow create: if isAdmin() && isValidId(billId) && isValidBill(incoming()) &&
+      allow get: if isValidId(billId) && (isAdmin() || (isActiveUserAccount() && isCustomerRecordOwner(existing())));
+      allow list: if isAdmin() || (isActiveUserAccount() && isCustomerRecordOwner(resource.data));
+      allow create: if adminHasFlag('izinBuatTagihan', true) && isValidId(billId) && isValidBill(incoming()) &&
                        exists(/databases/$(database)/documents/customers/$(incoming().customerId));
-      allow update: if isValidId(billId) && isValidBill(incoming()) &&
-                       incoming().customerId == existing().customerId &&
-                       incoming().readingId == existing().readingId &&
-                       incoming().createdAt == existing().createdAt && (
-        isAdmin() ||
+      allow update: if isValidId(billId) &&
         (
-          // Customer can only submit transfer proof when bill is not yet 'lunas'
-          isCustomerRecordOwner(existing()) &&
-          existing().status != 'lunas' &&
-          incoming().status == 'menunggu_verifikasi' &&
-          incoming().metodePembayaran == 'transfer' &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'metodePembayaran', 'namaPengirimTransfer', 'bankPengirim',
-            'catatanTransfer', 'proofImageBase64', 'alasanPenolakan', 'updatedAt'
-          ])
-        )
-      );
-      allow delete: if isAdmin() && isValidId(billId);
+          isBootstrapSuperAdmin() ||
+          (
+            isActiveAdminDoc() && (
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', 'admin') in ['admin_super', 'super_admin'] ||
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('izinBuatTagihan', true) == true ||
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('izinInputPembayaran', true) == true
+            )
+          )
+        ) &&
+        incoming().customerId == existing().customerId &&
+        incoming().readingId == existing().readingId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidBill(incoming());
+      allow update: if isValidId(billId) &&
+        isActiveUserAccount() &&
+        isCustomerRecordOwner(existing()) &&
+        existing().status != 'lunas' &&
+        incoming().status == 'menunggu_verifikasi' &&
+        incoming().metodePembayaran == 'transfer' &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'metodePembayaran', 'namaPengirimTransfer', 'bankPengirim',
+          'catatanTransfer', 'proofImageBase64', 'alasanPenolakan', 'updatedAt'
+        ]) &&
+        incoming().namaPengirimTransfer is string && incoming().namaPengirimTransfer.size() <= 80 &&
+        incoming().bankPengirim is string && incoming().bankPengirim.size() <= 50 &&
+        incoming().catatanTransfer is string && incoming().catatanTransfer.size() <= 200 &&
+        incoming().proofImageBase64 is string && incoming().proofImageBase64.size() <= 350000 &&
+        incoming().alasanPenolakan is string && incoming().alasanPenolakan.size() <= 200 &&
+        isValidTimestamp(incoming().updatedAt);
+      allow delete: if isAdminSuper() && isValidId(billId);
     }
 
-    // 6. Payments (History & Receipts)
+    // 7. Payments
     match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isAdmin() || isCustomerRecordOwner(existing()));
-      allow list: if isAdmin() || isCustomerRecordOwner(resource.data);
+      allow get: if isValidId(paymentId) && (isAdmin() || (isActiveUserAccount() && isCustomerRecordOwner(existing())));
+      allow list: if isAdmin() || (isActiveUserAccount() && isCustomerRecordOwner(resource.data));
       allow create: if isValidId(paymentId) && isValidPayment(incoming()) &&
                        exists(/databases/$(database)/documents/bills/$(incoming().billId)) && (
-        isAdmin() ||
+        adminHasFlag('izinInputPembayaran', true) ||
         (
+          isActiveUserAccount() &&
           isCustomerRecordOwner(incoming()) &&
           incoming().metode == 'transfer' &&
           incoming().status == 'menunggu_verifikasi' &&
@@ -359,19 +671,84 @@ service cloud.firestore {
           incoming().diverifikasiOleh == ''
         )
       );
-      allow update: if isAdmin() && isValidId(paymentId) && isValidPayment(incoming()) &&
+      allow update: if adminHasFlag('izinInputPembayaran', true) && isValidId(paymentId) && isValidPayment(incoming()) &&
                        incoming().billId == existing().billId &&
                        incoming().customerId == existing().customerId &&
                        incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(paymentId);
+      allow delete: if isAdminSuper() && isValidId(paymentId);
     }
 
-    // 7. App Config (Bank details & village info)
+    // 8. Incomes
+    match /incomes/{incomeId} {
+      allow get: if isValidId(incomeId) && adminHasFlag('izinKeuangan', false);
+      allow list: if adminHasFlag('izinKeuangan', false);
+      allow create: if isValidId(incomeId) && isValidIncome(incoming()) && (
+        adminHasFlag('izinKeuangan', false) ||
+        (
+          adminHasFlag('izinInputPembayaran', true) &&
+          incoming().sumber == 'tagihan_air' &&
+          'paymentId' in incoming() &&
+          incoming().paymentId != '' &&
+          existsAfter(/databases/$(database)/documents/payments/$(incoming().paymentId))
+        )
+      );
+      allow update, delete: if isAdminSuper() && isValidId(incomeId);
+    }
+
+    // 9. Expenses (Strictly Admin Super)
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isAdminSuper();
+      allow list: if isAdminSuper();
+      allow create: if isAdminSuper() && isValidId(expenseId) && isValidExpense(incoming());
+      allow update: if isAdminSuper() && isValidId(expenseId) && isValidExpense(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isAdminSuper() && isValidId(expenseId);
+    }
+
+    // 10. Settings (Only Admin Super can modify tariff, fees, due day, and core settings)
+    match /settings/{settingId} {
+      allow get: if isSignedIn() && settingId == 'pamsimas';
+      allow list: if false;
+      allow create, update: if isAdminSuper() && settingId == 'pamsimas' && isValidAppSettings(incoming());
+      allow delete: if false;
+    }
+
+    // 11. Legacy App Config compatibility
     match /app_config/{configId} {
       allow get: if isSignedIn() && configId == 'pamsimas';
       allow list: if false;
-      allow create, update: if isAdmin() && configId == 'pamsimas' && isValidAppConfig(incoming());
+      allow create, update: if isAdminSuper() && configId == 'pamsimas' && isValidAppSettings(incoming());
       allow delete: if false;
+    }
+
+    // 12. Announcements
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() && isValidId(announcementId) && isValidAnnouncement(incoming());
+      allow update: if isAdmin() && isValidId(announcementId) && isValidAnnouncement(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // 13. Activity Logs (Admins write own immutable log entry; Admin Super reads)
+    match /activity_logs/{logId} {
+      allow get: if isAdminSuper() && isValidId(logId);
+      allow list: if isAdminSuper();
+      allow create: if isAdmin() && isValidId(logId) && isValidActivityLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // 14. Sync Queue
+    match /sync_queue/{txId} {
+      allow get: if isValidId(txId) && (isAdminSuper() || (isSignedIn() && existing().actorUid == request.auth.uid));
+      allow list: if isAdminSuper() || (isSignedIn() && resource.data.actorUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(txId) && isValidSyncQueueItem(incoming()) &&
+                       incoming().actorUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(txId) && isValidSyncQueueItem(incoming()) &&
+                       incoming().actorUid == existing().actorUid;
+      allow delete: if isValidId(txId) && (isAdminSuper() || (isSignedIn() && existing().actorUid == request.auth.uid));
     }
   }
 }

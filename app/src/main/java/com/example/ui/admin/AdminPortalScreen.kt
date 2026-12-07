@@ -10,11 +10,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.UserRole
 import com.example.ui.components.SyncStatusBanner
 import com.example.ui.viewmodel.AdminViewModel
 
@@ -66,10 +67,18 @@ fun AdminPortalScreen(
   val payments by viewModel.payments.collectAsStateWithLifecycle()
   val requests by viewModel.customerRequests.collectAsStateWithLifecycle()
   val admins by viewModel.admins.collectAsStateWithLifecycle()
-  val appConfig by viewModel.appConfig.collectAsStateWithLifecycle()
+  val userProfiles by viewModel.userProfiles.collectAsStateWithLifecycle()
+  val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+  val incomes by viewModel.incomes.collectAsStateWithLifecycle()
+  val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+  val announcements by viewModel.announcements.collectAsStateWithLifecycle()
+  val activityLogs by viewModel.activityLogs.collectAsStateWithLifecycle()
+  val offlineItems by viewModel.offlineItems.collectAsStateWithLifecycle()
   val syncState by viewModel.syncState.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
   val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+  val importPreview by viewModel.importPreview.collectAsStateWithLifecycle()
+  val lastImportReport by viewModel.lastImportReport.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(feedback) {
@@ -80,12 +89,14 @@ fun AdminPortalScreen(
   }
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+  var meterOrBillsSubTab by rememberSaveable { mutableIntStateOf(0) }
   val pendingCount = bills.count { it.status == "menunggu_verifikasi" }
+
   val tabs = listOf(
     AdminTabItem("Ringkasan", Icons.Rounded.Dashboard, "admin_tab_dashboard"),
     AdminTabItem("Pelanggan", Icons.Rounded.Group, "admin_tab_customers"),
-    AdminTabItem("Meteran", Icons.Rounded.Speed, "admin_tab_meter"),
-    AdminTabItem("Tagihan", Icons.Rounded.ReceiptLong, "admin_tab_bills"),
+    AdminTabItem("Meter & Tagih", Icons.Rounded.ReceiptLong, "admin_tab_meter_bills"),
+    AdminTabItem("Tarif & Akun", Icons.Rounded.AccountBalanceWallet, "admin_tab_finance_settings"),
     AdminTabItem("Laporan", Icons.Rounded.Assessment, "admin_tab_reports")
   )
 
@@ -98,11 +109,13 @@ fun AdminPortalScreen(
           title = {
             Column {
               Text(
-                text = "PAMSIMAS WERU",
+                text = "PAMSIMAS WERU MAJU",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
               )
               Text(
-                text = "Portal Admin • Hendika WP",
+                text = "${viewModel.currentAdminName} • ${
+                  if (viewModel.currentAdminRole == UserRole.ADMIN_SUPER) "Admin Super" else "Admin Biasa"
+                }",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
@@ -130,7 +143,7 @@ fun AdminPortalScreen(
                 onClick = { selectedTab = idx },
                 modifier = Modifier.testTag(item.tag),
                 icon = {
-                  if (idx == 3 && pendingCount > 0) {
+                  if (idx == 2 && pendingCount > 0) {
                     BadgedBox(badge = { Badge { Text("$pendingCount") } }) {
                       Icon(item.icon, contentDescription = item.title)
                     }
@@ -167,61 +180,143 @@ fun AdminPortalScreen(
           SyncStatusBanner(
             syncState = syncState,
             onSyncClick = { viewModel.syncNow() },
+            onConflictClick = { selectedTab = 3 },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
           )
           Box(modifier = Modifier.weight(1f)) {
             when (selectedTab) {
               0 -> AdminDashboardTab(
+                adminRole = viewModel.currentAdminRole,
+                appSettings = appSettings,
                 customers = customers,
                 readings = readings,
                 bills = bills,
                 payments = payments,
+                incomes = incomes,
+                expenses = expenses,
                 requests = requests,
                 onNavigateTab = { selectedTab = it },
+                onNavigateMeterSubTab = { sub ->
+                  meterOrBillsSubTab = sub
+                  selectedTab = 2
+                },
                 onApproveRequest = { req, cust -> viewModel.approveRequest(req, cust) },
                 onRejectRequest = { req, reason -> viewModel.rejectRequest(req, reason) },
                 onQuickVerifyBill = { bill, payment -> viewModel.verifyTransferPayment(bill, payment) }
               )
               1 -> AdminCustomersTab(
                 customers = customers,
-                onCreateCustomer = { nama, noMeter, alamat, rtRw, noHp, email, meterAwal ->
-                  viewModel.createCustomer(nama, noMeter, alamat, rtRw, noHp, email, meterAwal)
-                },
-                onUpdateCustomer = { cust, nama, noMeter, alamat, rtRw, noHp, email, uid, aktif ->
-                  viewModel.updateCustomer(cust, nama, noMeter, alamat, rtRw, noHp, email, uid, aktif)
-                },
-                onDeleteCustomer = { viewModel.deleteCustomer(it) }
-              )
-              2 -> AdminMeterTab(
-                customers = customers,
-                readings = readings,
-                isBusy = isBusy,
-                onRecordMeter = { cust, per, awal, akhir, cat ->
-                  viewModel.recordMeterAndBill(cust, per, awal, akhir, cat)
-                }
-              )
-              3 -> AdminBillsTab(
                 bills = bills,
                 payments = payments,
-                onRecordCash = { viewModel.recordCashPayment(it) },
+                canManage = viewModel.canManageCustomers,
+                canEdit = viewModel.canEditCustomers,
+                canDelete = viewModel.canDeleteCustomers,
+                onCreateCustomer = { nama, noMeter, alamat, rtRw, noHp, email, meterAwal, golongan, username ->
+                  viewModel.createCustomer(nama, noMeter, alamat, rtRw, noHp, email, meterAwal, golongan, username)
+                },
+                onUpdateCustomer = { cust, nama, noMeter, alamat, rtRw, noHp, email, uid, aktif, golongan, username ->
+                  viewModel.updateCustomer(cust, nama, noMeter, alamat, rtRw, noHp, email, uid, aktif, golongan, username)
+                },
+                onToggleCustomerActive = { cust, aktif -> viewModel.toggleCustomerActive(cust, aktif) },
+                onDeleteCustomer = { viewModel.deleteCustomer(it) },
+                onPickImportFile = { uri, fileName -> viewModel.loadImportPreviewFromUri(uri, fileName) },
+                onPreviewBundled170 = { viewModel.previewBundled170Customers() }
+              )
+              2 -> AdminMeterAndBillsCombinedTab(
+                subTab = meterOrBillsSubTab,
+                onSelectSubTab = { meterOrBillsSubTab = it },
+                customers = customers,
+                readings = readings,
+                bills = bills,
+                payments = payments,
+                appSettings = appSettings,
+                currentAdminName = viewModel.currentAdminName,
+                canRecordMeter = viewModel.canRecordMeter,
+                canCreateBills = viewModel.canCreateBills,
+                canInputPayments = viewModel.canInputPayments,
+                isBusy = isBusy,
+                onRecordMeter = { cust, per, awal, akhir, cat, petugas, tgl, koreksi, audit ->
+                  viewModel.recordMeterAndBill(cust, per, awal, akhir, cat, petugas, tgl, koreksi, audit)
+                },
+                onGenerateBatchBills = { per -> viewModel.generateBatchBillsForPeriod(per) },
+                onEditBill = { bill, awal, akhir, tarif, tambah, tempo, alasan ->
+                  viewModel.editBill(bill, awal, akhir, tarif, tambah, tempo, alasan)
+                },
+                onRecordPayment = { bill, jumlah, metode, jenis, note ->
+                  viewModel.recordPayment(bill, jumlah, metode, jenis, note)
+                },
                 onVerifyTransfer = { bill, payment -> viewModel.verifyTransferPayment(bill, payment) },
                 onRejectTransfer = { bill, payment, reason -> viewModel.rejectTransferPayment(bill, payment, reason) }
               )
-              4 -> AdminReportsTab(
-                customers = customers,
-                bills = bills,
-                appConfig = appConfig,
+              3 -> AdminFinanceAndSettingsTab(
+                isSuperAdmin = viewModel.isSuperAdmin,
+                canViewFinance = viewModel.canViewFinance,
+                canManageCustomers = viewModel.canManageCustomers,
+                currentAdminUid = viewModel.currentAdminProfile?.uid ?: "",
+                appSettings = appSettings,
                 admins = admins,
-                onSaveConfig = { bank, rek, an, hp, cat ->
-                  viewModel.saveAppConfig(bank, rek, an, hp, cat)
+                customers = customers,
+                userProfiles = userProfiles,
+                incomes = incomes,
+                expenses = expenses,
+                announcements = announcements,
+                activityLogs = activityLogs,
+                offlineItems = offlineItems,
+                onSaveTariffSettings = { tiers, nol, tgl, nextTiers, nextNol, nextTgl ->
+                  viewModel.saveTariffSettings(tiers, nol, tgl, nextTiers, nextNol, nextTgl)
                 },
-                onAddAdmin = { uid, email, nama -> viewModel.addAdmin(uid, email, nama) },
+                onSaveGeneralSettings = { bank, rek, an, hp, cat, tempo, saldoAwal ->
+                  viewModel.saveGeneralSettings(bank, rek, an, hp, cat, tempo, saldoAwal)
+                },
+                onSaveAdminUser = { uid, email, nama, uname, hp, alm, role, aktif, p1, p2, p3, p4, p5, p6, p7, p8 ->
+                  viewModel.saveAdminUser(uid, email, nama, uname, hp, alm, role, aktif, p1, p2, p3, p4, p5, p6, p7, p8)
+                },
+                onDeleteAdminUser = { viewModel.deleteAdminUser(it) },
+                onLinkOrCreateCustomerAccount = { noMeter, nama, alamat, rtRw, noHp, uname, email, ownerUid, gol ->
+                  viewModel.linkOrCreateCustomerAccount(noMeter, nama, alamat, rtRw, noHp, uname, email, ownerUid, gol)
+                },
+                onAddIncome = { nom, tgl, ket -> viewModel.addManualIncome(nom, tgl, ket) },
+                onDeleteIncome = { viewModel.deleteIncome(it) },
+                onAddExpense = { kat, nom, tgl, ket, b64 -> viewModel.addExpense(kat, nom, tgl, ket, b64) },
+                onDeleteExpense = { viewModel.deleteExpense(it) },
+                onSaveAnnouncement = { j, i, p -> viewModel.saveAnnouncement(j, i, p) },
+                onToggleAnnouncement = { ann, a -> viewModel.toggleAnnouncement(ann, a) },
+                onDeleteAnnouncement = { viewModel.deleteAnnouncement(it) },
+                onExportBackupJson = { onReady -> viewModel.exportBackupJsonFile(onReady) },
+                onResolveOfflineSync = { viewModel.resolveSyncItemMarkSynced(it) },
+                onDismissOfflineSync = { viewModel.resolveSyncItemDismiss(it) },
                 onPreviewPelanggan = onPreviewPelanggan
+              )
+              4 -> AdminReportsTab(
+                canViewReports = viewModel.canViewReports,
+                customers = customers,
+                readings = readings,
+                bills = bills,
+                payments = payments,
+                incomes = incomes,
+                expenses = expenses,
+                appSettings = appSettings
               )
             }
           }
         }
       }
     }
+  }
+
+  if (importPreview != null) {
+    ImportPreviewDialog(
+      preview = importPreview!!,
+      isBusy = isBusy,
+      onConfirmImport = { viewModel.confirmImportCustomers(importPreview!!) },
+      onDismiss = { viewModel.dismissImportPreview() }
+    )
+  }
+
+  if (lastImportReport != null) {
+    ImportResultReportDialog(
+      report = lastImportReport!!,
+      onDismiss = { viewModel.dismissImportReport() }
+    )
   }
 }

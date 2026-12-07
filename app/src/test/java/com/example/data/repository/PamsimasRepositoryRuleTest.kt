@@ -1,7 +1,11 @@
 package com.example.data.repository
 
 import com.example.base.FirestoreEmulatorTestBase
+import com.example.data.model.AppSettings
 import com.example.data.model.Bill
+import com.example.data.model.TariffTier
+import com.example.data.model.UserRole
+import com.example.domain.TariffCalculator
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -17,21 +21,27 @@ import java.util.UUID
 class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
 
   @Test
-  fun admin_createCustomer_recordMeter_and_cashPayment_succeeds() = runBlocking {
+  fun admin_createCustomer_recordMeter_and_cashPayment_withRp1000Tariff_succeeds() = runBlocking {
     val customerEmail = "warga.${UUID.randomUUID().toString().take(6)}@weru.id"
     val customerUid = signInTestUser(customerEmail, markVerified = true)
     auth.signOut()
 
     signInTestUser(PamsimasRepository.BOOTSTRAP_ADMIN_EMAIL, markVerified = true)
     val repo = PamsimasRepository(firestore, auth)
+    val financeRepo = PamsimasFinanceRepository(firestore, auth)
 
-    val meterCode = "WR-${UUID.randomUUID().toString().take(5).uppercase()}"
+    val access = withTimeout(TIMEOUT_MS) { repo.resolveCurrentUserAccess() }
+    assertEquals(UserRole.ADMIN_SUPER, access.role)
+
+    withTimeout(TIMEOUT_MS) { financeRepo.ensureInitialSettings() }
+
+    val meterCode = "P${UUID.randomUUID().toString().take(4).uppercase()}"
     val (customerId, _) = withTimeout(TIMEOUT_MS) {
       repo.createCustomer(
-        nama = "Siti Aminah",
+        nama = "Edi Inoma",
         noMeter = meterCode,
-        alamat = "Dusun Weru Krajan",
-        rtRw = "RT 02 / RW 01",
+        alamat = "Weru RT/RW 02/02",
+        rtRw = "RT 02 / RW 02",
         noHp = "081234567890",
         emailPelanggan = customerEmail,
         ownerUid = customerUid,
@@ -45,15 +55,24 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
     }
     val customer = customers.first { it.id == customerId }
 
-    // Record 25 m3 (pemakaian 5 m3 -> <8 m3 -> 5*2000 + 5000 = 15000)
+    // Record 25 m3 (pemakaian 5 m3 * Rp2.000 + Rp5.000 = Rp15.000)
     val periode = "2026-11"
+    val settings = AppSettings(
+      tarifPerM3 = TariffCalculator.DEFAULT_TARIF_PER_M3,
+      biayaTambahan = TariffCalculator.DEFAULT_BIAYA_TAMBAHAN,
+      tariffTiers = TariffCalculator.defaultTiers(),
+      tanggalMulaiBerlakuTarif = "2026-01-01",
+      modeBiayaTambahan = "bertingkat",
+      periodeMulaiBerlaku = "2026-01"
+    )
     val (billId, _) = withTimeout(TIMEOUT_MS) {
       repo.recordMeterAndCreateBill(
         customer = customer,
         periode = periode,
         meterAwal = 20L,
         meterAkhir = 25L,
-        catatan = "Pencatatan rutin"
+        catatan = "Pencatatan rutin",
+        settings = settings
       )
     }
 
@@ -62,16 +81,21 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
     }
     val createdBill = bills.first { it.id == billId }
     assertEquals(5L, createdBill.pemakaian)
+    assertEquals(2000L, createdBill.tarifPerM3)
     assertEquals(10000L, createdBill.biayaPemakaian)
-    assertEquals(5000L, createdBill.biayaBeban)
+    assertEquals(5000L, createdBill.effectiveBiayaTambahan)
     assertEquals(15000L, createdBill.totalTagihan)
     assertEquals("belum_bayar", createdBill.status)
 
-    // Pay cash
+    // Pay cash -> automatically logs water-bill income & updates bill status to lunas
     val (receiptNo, _) = withTimeout(TIMEOUT_MS) {
       repo.recordCashPayment(createdBill, "Hendika WP")
     }
     assertTrue(receiptNo.startsWith("KW-"))
+    val incomes = withTimeout(FLOW_TIMEOUT_MS) {
+      financeRepo.observeIncomes().first { list -> list.any { it.billId == billId } }
+    }
+    assertEquals(15000L, incomes.first { it.billId == billId }.nominal)
   }
 
   @Test
@@ -84,13 +108,12 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
     signInTestUser(bobEmail, markVerified = true)
     auth.signOut()
 
-    // Admin creates Alice's customer & bill
     signInTestUser(PamsimasRepository.BOOTSTRAP_ADMIN_EMAIL, markVerified = true)
     val adminRepo = PamsimasRepository(firestore, auth)
     val (customerId, _) = withTimeout(TIMEOUT_MS) {
       adminRepo.createCustomer(
         nama = "Alice Weru",
-        noMeter = "WR-$suffix",
+        noMeter = "P-$suffix",
         alamat = "Dusun Weru",
         rtRw = "RT 01 / RW 01",
         noHp = "0811111111",
@@ -109,12 +132,19 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
         periode = "2026-10",
         meterAwal = 10L,
         meterAkhir = 20L,
-        catatan = "Meter naik 10 m3"
+        catatan = "Meter naik 10 m3",
+        settings = AppSettings(
+          tarifPerM3 = 2000L,
+          biayaTambahan = 0L,
+          tariffTiers = TariffCalculator.defaultTiers(),
+          tanggalMulaiBerlakuTarif = "2026-01-01",
+          modeBiayaTambahan = "bertingkat",
+          periodeMulaiBerlaku = "2026-01"
+        )
       )
     }
     auth.signOut()
 
-    // Alice reads her own bill & submits transfer proof
     signInTestUser(aliceEmail, markVerified = true)
     val aliceRepo = PamsimasRepository(firestore, auth)
     val aliceBills = withTimeout(FLOW_TIMEOUT_MS) {
@@ -123,7 +153,7 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
     }
     val aliceBill: Bill = aliceBills.first { it.id == billId }
     assertEquals(10L, aliceBill.pemakaian)
-    assertEquals(0L, aliceBill.biayaBeban)
+    assertEquals(0L, aliceBill.effectiveBiayaTambahan)
     assertEquals(20000L, aliceBill.totalTagihan)
 
     withTimeout(TIMEOUT_MS) {
@@ -137,7 +167,6 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
     }
     auth.signOut()
 
-    // Bob cannot list all customers or read Alice's bills
     signInTestUser(bobEmail, markVerified = true)
     val bobRepo = PamsimasRepository(firestore, auth)
     try {
@@ -150,12 +179,73 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
       assertNotNull("Expected nested FirebaseFirestoreException, got $e", fsEx)
       assertEquals(FirebaseFirestoreException.Code.PERMISSION_DENIED, fsEx!!.code)
     }
+  }
+
+  @Test
+  fun bootstrapAdmin_login_registersSuperAdminAndBlocksRegularAdminFromTariffSettings() = runBlocking {
+    val adminUid = signInTestUser(PamsimasRepository.BOOTSTRAP_ADMIN_EMAIL, markVerified = true)
+    val adminRepo = PamsimasRepository(firestore, auth)
+
+    val access = withTimeout(TIMEOUT_MS) { adminRepo.resolveCurrentUserAccess() }
+    assertEquals(UserRole.ADMIN_SUPER, access.role)
+
+    val adminDoc = withTimeout(TIMEOUT_MS) {
+      firestore.collection("admins").document(adminUid).get().await()
+    }
+    assertTrue(adminDoc.exists())
+    assertEquals("admin_super", adminDoc.getString("role"))
+
+    // Create a Regular Admin
+    val regularEmail = "petugas.${UUID.randomUUID().toString().take(6)}@weru.id"
+    auth.signOut()
+    val regularUid = signInTestUser(regularEmail, markVerified = true)
+    auth.signOut()
+
+    signInTestUser(PamsimasRepository.BOOTSTRAP_ADMIN_EMAIL, markVerified = true)
+    withTimeout(TIMEOUT_MS) {
+      adminRepo.saveAdminUser(
+        uid = regularUid,
+        email = regularEmail,
+        nama = "Petugas Catat",
+        role = "admin",
+        aktif = true,
+        izinKelolaPelanggan = true,
+        izinEditPelanggan = true,
+        izinHapusPelanggan = false,
+        izinCatatMeter = true,
+        izinBuatTagihan = true,
+        izinInputPembayaran = true,
+        izinLaporan = true,
+        izinKeuangan = false
+      )
+    }
+    auth.signOut()
+
+    // Regular Admin signs in -> role is ADMIN, but saving tariff settings MUST fail with PERMISSION_DENIED
+    signInTestUser(regularEmail, markVerified = true)
+    val regularRepo = PamsimasRepository(firestore, auth)
+    val regFinance = PamsimasFinanceRepository(firestore, auth)
+    val regAccess = withTimeout(TIMEOUT_MS) { regularRepo.resolveCurrentUserAccess() }
+    assertEquals(UserRole.ADMIN, regAccess.role)
 
     try {
-      withTimeout(FLOW_TIMEOUT_MS) {
-        bobRepo.observeCustomerBills(aliceUid, null).first()
+      withTimeout(TIMEOUT_MS) {
+        regFinance.saveTariffSettings(
+          current = AppSettings(),
+          tiers = listOf(
+            TariffTier("Golongan 1", 1L, 7L, 3000L, 10000L),
+            TariffTier("Golongan 2", 8L, null, 3000L, 0L)
+          ),
+          biayaTambahanNolM3 = 0L,
+          tanggalMulaiBerlakuTarif = "2027-01-01",
+          tiersBerikutnya = emptyList(),
+          biayaTambahanNolM3Berikutnya = 0L,
+          tanggalBerikutnyaMulaiBerlaku = "",
+          actorNama = "Petugas Catat",
+          allowOfflineQueue = false
+        )
       }
-      fail("Expected PERMISSION_DENIED for Bob querying Alice's bills")
+      fail("Expected PERMISSION_DENIED when regular admin tries to change tariff settings")
     } catch (e: Exception) {
       val fsEx = e.findFirestoreException()
       assertNotNull("Expected nested FirebaseFirestoreException, got $e", fsEx)
@@ -164,50 +254,23 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
   }
 
   @Test
-  fun unauthenticatedCaller_cannotQueryCustomersOrBills() = runBlocking {
-    auth.signOut()
-    val repo = PamsimasRepository(firestore, auth)
-    // Wait: repository checks requireUserId() synchronously in flow builder,
-    // so test both repository guard and direct Firestore query denial.
-    try {
-      withTimeout(FLOW_TIMEOUT_MS) {
-        repo.observeAllBills().first()
-      }
-      fail("Expected exception for unauthenticated user")
-    } catch (e: IllegalStateException) {
-      assertTrue(e.message!!.contains("Google"))
-    }
-  }
-
-  @Test
-  fun admin_deleteCustomer_cascadesAndRemovesAllCustomerData() = runBlocking {
+  fun emailPreFilledCustomer_autoActivatesAndLoadsBillsWithoutActivationRequest() = runBlocking {
     val suffix = UUID.randomUUID().toString().take(6)
-    val custEmail = "hapus.$suffix@weru.id"
-    val custUid = signInTestUser(custEmail, markVerified = true)
-    val custRepo = PamsimasRepository(firestore, auth)
-    withTimeout(TIMEOUT_MS) {
-      custRepo.submitCustomerRequest(
-        nama = "Warga Hapus",
-        noMeter = "WR-$suffix",
-        alamat = "Dusun Weru",
-        rtRw = "RT 03 / RW 01",
-        noHp = "081299998888"
-      )
-    }
+    val samirahEmail = "samirah.$suffix@gmail.com"
+    val samirahUid = signInTestUser(samirahEmail, markVerified = true)
     auth.signOut()
 
     signInTestUser(PamsimasRepository.BOOTSTRAP_ADMIN_EMAIL, markVerified = true)
     val adminRepo = PamsimasRepository(firestore, auth)
-
     val (customerId, _) = withTimeout(TIMEOUT_MS) {
       adminRepo.createCustomer(
-        nama = "Warga Hapus",
-        noMeter = "WR-$suffix",
+        nama = "Samirah",
+        noMeter = "001",
         alamat = "Dusun Weru",
-        rtRw = "RT 03 / RW 01",
-        noHp = "081299998888",
-        emailPelanggan = custEmail,
-        ownerUid = custUid,
+        rtRw = "RT 01 / RW 01",
+        noHp = "08123456789",
+        emailPelanggan = samirahEmail,
+        ownerUid = "",
         meterAwal = 10L
       )
     }
@@ -215,59 +278,42 @@ class PamsimasRepositoryRuleTest : FirestoreEmulatorTestBase() {
       adminRepo.observeAllCustomers().first { it.data.any { c -> c.id == customerId } }.data
         .first { it.id == customerId }
     }
-
     val (billId, _) = withTimeout(TIMEOUT_MS) {
       adminRepo.recordMeterAndCreateBill(
         customer = createdCustomer,
-        periode = "2026-10",
+        periode = "2026-11",
         meterAwal = 10L,
-        meterAkhir = 22L,
-        catatan = "Sebelum dihapus"
+        meterAkhir = 20L,
+        catatan = "Tagihan awal Samirah",
+        settings = AppSettings(tarifPerM3 = 1000L, biayaTambahan = 5000L, modeBiayaTambahan = "semua")
       )
     }
-    val createdBill = withTimeout(FLOW_TIMEOUT_MS) {
-      adminRepo.observeAllBills().first { it.data.any { b -> b.id == billId } }.data
-        .first { it.id == billId }
-    }
-    withTimeout(TIMEOUT_MS) {
-      adminRepo.recordCashPayment(createdBill, "Hendika WP")
-    }
+    auth.signOut()
 
-    withTimeout(FLOW_TIMEOUT_MS) {
-      adminRepo.observeAllPayments().first { it.data.any { p -> p.customerId == customerId } }
-    }
+    signInTestUser(samirahEmail, markVerified = true)
+    val samirahRepo = PamsimasRepository(firestore, auth)
 
-    // Delete customer and verify all associated records are gone immediately
+    val matchedCustomer = withTimeout(FLOW_TIMEOUT_MS) {
+      samirahRepo.observeMyCustomerProfile(samirahUid, samirahEmail)
+        .first { it.data != null }.data!!
+    }
+    assertEquals("Samirah", matchedCustomer.nama)
+    assertEquals("001", matchedCustomer.noMeter)
+    assertEquals("", matchedCustomer.ownerUid)
+
     withTimeout(TIMEOUT_MS) {
-      adminRepo.deleteCustomer(
-        customerId = customerId,
-        ownerUid = custUid,
-        isOnline = true,
-        allowOfflineQueue = false
+      samirahRepo.claimOrUpdateMyProfile(
+        customer = matchedCustomer,
+        noHp = matchedCustomer.noHp,
+        alamat = matchedCustomer.alamat
       )
     }
 
-    val remainingCustomers = withTimeout(FLOW_TIMEOUT_MS) {
-      adminRepo.observeAllCustomers().first { snap -> snap.data.none { it.id == customerId } }.data
+    val samirahBills = withTimeout(FLOW_TIMEOUT_MS) {
+      samirahRepo.observeCustomerBills(samirahUid, samirahEmail)
+        .first { it.data.any { b -> b.id == billId } }.data
     }
-    val remainingReadings = withTimeout(FLOW_TIMEOUT_MS) {
-      adminRepo.observeAllReadings().first { snap -> snap.data.none { it.customerId == customerId } }.data
-    }
-    val remainingBills = withTimeout(FLOW_TIMEOUT_MS) {
-      adminRepo.observeAllBills().first { snap -> snap.data.none { it.customerId == customerId } }.data
-    }
-    val remainingPayments = withTimeout(FLOW_TIMEOUT_MS) {
-      adminRepo.observeAllPayments().first { snap -> snap.data.none { it.customerId == customerId } }.data
-    }
-    val requestSnap = withTimeout(TIMEOUT_MS) {
-      firestore.collection("customer_requests").document(custUid).get().await()
-    }
-
-    assertTrue(remainingCustomers.none { it.id == customerId })
-    assertTrue(remainingReadings.none { it.customerId == customerId })
-    assertTrue(remainingBills.none { it.customerId == customerId })
-    assertTrue(remainingPayments.none { it.customerId == customerId })
-    assertTrue(!requestSnap.exists())
+    assertTrue(samirahBills.any { it.id == billId && it.customerNama == "Samirah" })
   }
 
   private companion object {

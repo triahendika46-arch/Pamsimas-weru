@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.UploadFile
@@ -53,7 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.model.AppConfig
+import com.example.data.model.AppSettings
 import com.example.data.model.Bill
 import com.example.data.model.Payment
 import com.example.domain.TariffCalculator
@@ -69,15 +70,17 @@ import com.example.ui.theme.StatusUnpaidText
 import com.example.ui.theme.WaterBlueContainer
 import com.example.ui.theme.WaterBluePrimary
 import com.example.util.ImageUtils
+import com.example.util.PdfUtils
 import com.example.util.ReceiptUtils
 
 @Composable
 fun PelangganBillsTab(
   bills: List<Bill>,
-  appConfig: AppConfig,
+  appConfig: AppSettings,
   isBusy: Boolean,
   onSubmitTransferProof: (Bill, String, String, String, String) -> Unit
 ) {
+  val context = LocalContext.current
   var transferTargetBill by remember { mutableStateOf<Bill?>(null) }
   var receiptBill by remember { mutableStateOf<Bill?>(null) }
 
@@ -101,6 +104,12 @@ fun PelangganBillsTab(
       verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       items(bills, key = { it.id }) { bill ->
+        val isOverdue = TariffCalculator.isOverdue(bill.periode, bill.status, appConfig.tanggalJatuhTempo)
+        val displayStatus = if (isOverdue && (bill.status == "belum_bayar" || bill.status == "belum_lunas")) {
+          "terlambat"
+        } else {
+          bill.status
+        }
         Card(
           shape = RoundedCornerShape(18.dp),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -111,28 +120,55 @@ fun PelangganBillsTab(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically
             ) {
-              Text(
-                text = TariffCalculator.formatPeriode(bill.periode),
-                style = MaterialTheme.typography.titleMedium
-              )
-              BillStatusPill(bill.status)
+              Column {
+                Text(
+                  text = TariffCalculator.formatPeriode(bill.periode),
+                  style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                  text = "Jatuh tempo: ${bill.jatuhTempo.ifBlank { TariffCalculator.dueDateString(bill.periode, appConfig.tanggalJatuhTempo) }}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (isOverdue) StatusUnpaidText else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+              BillStatusPill(displayStatus)
             }
             Spacer(modifier = Modifier.height(8.dp))
             BillBreakdownRow("Meteran", "${bill.meterAwal} → ${bill.meterAkhir} m³ (${bill.pemakaian} m³)")
-            BillBreakdownRow("Biaya Air (@Rp2.000/m³)", TariffCalculator.formatRupiah(bill.biayaPemakaian))
+            if (bill.namaGolonganTarif.isNotBlank()) {
+              BillBreakdownRow("Golongan Tarif", bill.namaGolonganTarif)
+            }
             BillBreakdownRow(
-              if (bill.biayaBeban > 0L) "Beban (< 8 m³)" else "Biaya Beban",
-              TariffCalculator.formatRupiah(bill.biayaBeban)
+              "Biaya Air (${TariffCalculator.formatRupiah(bill.tarifPerM3)}/m³)",
+              TariffCalculator.formatRupiah(bill.biayaPemakaian)
             )
+            BillBreakdownRow(
+              "Biaya Tambahan Bulanan",
+              TariffCalculator.formatRupiah(bill.effectiveBiayaTambahan)
+            )
+            if (bill.saldoKreditDigunakan > 0L) {
+              BillBreakdownRow("Pakai Saldo Kredit", TariffCalculator.formatRupiah(bill.saldoKreditDigunakan))
+            }
+            if (bill.jumlahDibayar > 0L && bill.effectiveSisaTagihan > 0L) {
+              BillBreakdownRow("Sudah Dibayar", TariffCalculator.formatRupiah(bill.jumlahDibayar))
+            }
+            if (bill.kelebihanBayar > 0L) {
+              BillBreakdownRow("Kelebihan (Saldo Kredit)", TariffCalculator.formatRupiah(bill.kelebihanBayar))
+            }
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically
             ) {
-              Text("Total Tagihan", style = MaterialTheme.typography.titleSmall)
               Text(
-                text = TariffCalculator.formatRupiah(bill.totalTagihan),
+                text = if (bill.jumlahDibayar > 0L && bill.effectiveSisaTagihan > 0L) "Sisa Tagihan" else "Total Tagihan",
+                style = MaterialTheme.typography.titleSmall
+              )
+              Text(
+                text = TariffCalculator.formatRupiah(
+                  if (bill.isSettled) bill.totalTagihan else bill.effectiveSisaTagihan
+                ),
                 style = MaterialTheme.typography.titleLarge.copy(
                   fontFamily = JetBrainsMono,
                   fontWeight = FontWeight.Bold
@@ -155,45 +191,63 @@ fun PelangganBillsTab(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            when (bill.status) {
-              "lunas" -> {
-                OutlinedButton(
-                  onClick = { receiptBill = bill },
-                  modifier = Modifier.fillMaxWidth(),
-                  shape = RoundedCornerShape(12.dp)
-                ) {
-                  Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text("Lihat Kuitansi Resmi")
-                }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              OutlinedButton(
+                onClick = {
+                  val pdf = PdfUtils.createBillPdf(context, bill, appConfig)
+                  PdfUtils.printPdfFile(context, pdf, "Tagihan_${bill.noMeter}_${bill.periode}")
+                },
+                shape = RoundedCornerShape(12.dp)
+              ) {
+                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("PDF")
               }
-              "menunggu_verifikasi" -> {
-                Surface(
-                  color = MaterialTheme.colorScheme.surfaceVariant,
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.fillMaxWidth()
-                ) {
-                  Text(
-                    text = "Bukti transfer sudah dikirim (${bill.bankPengirim} a.n ${bill.namaPengirimTransfer}). Menunggu verifikasi Admin.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StatusPendingText,
-                    modifier = Modifier.padding(12.dp)
-                  )
+
+              when (bill.status) {
+                "lunas", "lebih_bayar" -> {
+                  Button(
+                    onClick = { receiptBill = bill },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = WaterBluePrimary),
+                    shape = RoundedCornerShape(12.dp)
+                  ) {
+                    Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Lihat Kuitansi Resmi")
+                  }
                 }
-              }
-              else -> {
-                Button(
-                  onClick = { transferTargetBill = bill },
-                  enabled = !isBusy,
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("upload_transfer_button_${bill.periode}"),
-                  colors = ButtonDefaults.buttonColors(containerColor = LeafGreenSecondary),
-                  shape = RoundedCornerShape(12.dp)
-                ) {
-                  Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(if (bill.status == "ditolak") "Kirim Ulang Bukti Transfer" else "Kirim Bukti Transfer")
+                "menunggu_verifikasi" -> {
+                  Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                  ) {
+                    Text(
+                      text = "Menunggu verifikasi (${bill.bankPengirim} a.n ${bill.namaPengirimTransfer})",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = StatusPendingText,
+                      modifier = Modifier.padding(10.dp)
+                    )
+                  }
+                }
+                else -> {
+                  Button(
+                    onClick = { transferTargetBill = bill },
+                    enabled = !isBusy,
+                    modifier = Modifier
+                      .weight(1f)
+                      .testTag("upload_transfer_button_${bill.periode}"),
+                    colors = ButtonDefaults.buttonColors(containerColor = LeafGreenSecondary),
+                    shape = RoundedCornerShape(12.dp)
+                  ) {
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (bill.status == "ditolak") "Kirim Ulang Bukti" else "Kirim Bukti Transfer")
+                  }
                 }
               }
             }
@@ -216,14 +270,14 @@ fun PelangganBillsTab(
   }
 
   if (receiptBill != null) {
-    ReceiptDialog(bill = receiptBill!!, onDismiss = { receiptBill = null })
+    ReceiptDialog(bill = receiptBill!!, settings = appConfig, onDismiss = { receiptBill = null })
   }
 }
 
 @Composable
 private fun TransferProofDialog(
   bill: Bill,
-  appConfig: AppConfig,
+  appConfig: AppSettings,
   onDismiss: () -> Unit,
   onSubmit: (String, String, String, String) -> Unit
 ) {
@@ -265,7 +319,7 @@ private fun TransferProofDialog(
         Surface(color = WaterBlueContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
           Column(modifier = Modifier.padding(10.dp)) {
             Text(
-              text = "Tagihan ${TariffCalculator.formatPeriode(bill.periode)}: ${TariffCalculator.formatRupiah(bill.totalTagihan)}",
+              text = "Tagihan ${TariffCalculator.formatPeriode(bill.periode)}: ${TariffCalculator.formatRupiah(bill.effectiveSisaTagihan)}",
               style = MaterialTheme.typography.titleSmall,
               color = WaterBluePrimary
             )
@@ -350,7 +404,8 @@ private fun TransferProofDialog(
 
 @Composable
 fun PelangganPaymentsTab(
-  payments: List<Payment>
+  payments: List<Payment>,
+  appConfig: AppSettings = AppSettings()
 ) {
   var receiptPayment by remember { mutableStateOf<Payment?>(null) }
   var zoomImage by remember { mutableStateOf<String?>(null) }
@@ -392,7 +447,7 @@ fun PelangganPaymentsTab(
                 )
                 Text(
                   text = (if (payment.metode == "tunai") "Tunai" else "Transfer (${payment.bankPengirim})") +
-                    " • " + ReceiptUtils.formatTimestamp(payment.updatedAt ?: payment.createdAt),
+                    " • " + (payment.tanggalBayar.ifBlank { ReceiptUtils.formatTimestamp(payment.updatedAt ?: payment.createdAt) }),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -406,7 +461,7 @@ fun PelangganPaymentsTab(
               verticalAlignment = Alignment.CenterVertically
             ) {
               Text(
-                text = "Pemakaian ${payment.pemakaian} m³",
+                text = "Pemakaian ${payment.pemakaian} m³ (${payment.jenisPembayaran})",
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
@@ -419,7 +474,7 @@ fun PelangganPaymentsTab(
                 color = WaterBluePrimary
               )
             }
-            if (payment.status == "lunas") {
+            if (payment.status == "lunas" || payment.status == "lebih_bayar") {
               Spacer(modifier = Modifier.height(10.dp))
               OutlinedButton(
                 onClick = { receiptPayment = payment },
@@ -446,7 +501,7 @@ fun PelangganPaymentsTab(
   }
 
   if (receiptPayment != null) {
-    ReceiptDialog(payment = receiptPayment!!, onDismiss = { receiptPayment = null })
+    ReceiptDialog(payment = receiptPayment!!, settings = appConfig, onDismiss = { receiptPayment = null })
   }
 
   if (zoomImage != null) {

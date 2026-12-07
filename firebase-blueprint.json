@@ -1,50 +1,85 @@
 {
   "entities": {
-    "AdminUser": {
-      "title": "AdminUser",
-      "description": "Pengurus atau admin PAMSIMAS Weru yang memiliki akses penuh.",
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna terdaftar beserta username unik, role, dan status aktif.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "description": "Firebase Auth UID admin" },
-        "email": { "type": "string", "description": "Email Google admin" },
-        "nama": { "type": "string", "description": "Nama lengkap admin" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "email": { "type": "string" },
+        "nama": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin_super", "super_admin", "admin", "pelanggan", "customer"] },
+        "customerId": { "type": "string" },
+        "noPelanggan": { "type": "string" },
+        "aktif": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "nama", "createdAt"]
+      "required": ["uid", "email", "nama", "role", "aktif", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Akun Admin Super dan Admin Biasa beserta username unik, kontak, status aktif, dan izin terperinci.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "email": { "type": "string" },
+        "nama": { "type": "string" },
+        "noHp": { "type": "string" },
+        "alamat": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin_super", "super_admin", "admin"] },
+        "aktif": { "type": "boolean" },
+        "izinKelolaPelanggan": { "type": "boolean" },
+        "izinEditPelanggan": { "type": "boolean" },
+        "izinHapusPelanggan": { "type": "boolean" },
+        "izinCatatMeter": { "type": "boolean" },
+        "izinBuatTagihan": { "type": "boolean" },
+        "izinInputPembayaran": { "type": "boolean" },
+        "izinLaporan": { "type": "boolean" },
+        "izinKeuangan": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "nama", "role", "createdAt"]
     },
     "Customer": {
       "title": "Customer",
-      "description": "Data pelanggan air bersih PAMSIMAS Dusun Weru.",
+      "description": "Data pelanggan air bersih PAMSIMAS WERU MAJU.",
       "type": "object",
       "properties": {
-        "nama": { "type": "string", "description": "Nama lengkap pelanggan" },
-        "noMeter": { "type": "string", "description": "Nomor meteran air pelanggan" },
-        "alamat": { "type": "string", "description": "Alamat rumah di Dusun Weru" },
-        "rtRw": { "type": "string", "description": "RT/RW pelanggan" },
-        "noHp": { "type": "string", "description": "Nomor telepon/WhatsApp" },
-        "emailPelanggan": { "type": "string", "description": "Email Google pelanggan (huruf kecil)" },
-        "ownerUid": { "type": "string", "description": "UID akun Google pelanggan atau kosong jika belum ditautkan" },
-        "aktif": { "type": "boolean", "description": "Status sambungan aktif" },
-        "meterTerakhir": { "type": "integer", "description": "Angka meteran akhir terakhir (m3)" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "nama": { "type": "string" },
+        "noMeter": { "type": "string" },
+        "username": { "type": "string" },
+        "alamat": { "type": "string" },
+        "rtRw": { "type": "string" },
+        "golongan": { "type": "string" },
+        "noHp": { "type": "string" },
+        "emailPelanggan": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "aktif": { "type": "boolean" },
+        "meterTerakhir": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["nama", "noMeter", "alamat", "rtRw", "noHp", "emailPelanggan", "ownerUid", "aktif", "meterTerakhir", "createdAt", "updatedAt"]
     },
     "CustomerRequest": {
       "title": "CustomerRequest",
-      "description": "Permintaan aktivasi atau penautan akun pelanggan ke data pelanggan.",
+      "description": "Permintaan registrasi mandiri atau penautan akun Google pelanggan.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "description": "UID pengaju" },
-        "email": { "type": "string", "description": "Email Google pengaju" },
-        "nama": { "type": "string", "description": "Nama lengkap pengaju" },
-        "noMeter": { "type": "string", "description": "Perkiraan nomor meter jika ada" },
-        "alamat": { "type": "string", "description": "Alamat Dusun Weru" },
-        "rtRw": { "type": "string", "description": "RT/RW" },
-        "noHp": { "type": "string", "description": "Nomor HP/WA" },
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "nama": { "type": "string" },
+        "noMeter": { "type": "string" },
+        "username": { "type": "string" },
+        "alamat": { "type": "string" },
+        "rtRw": { "type": "string" },
+        "noHp": { "type": "string" },
         "status": { "type": "string", "enum": ["menunggu", "disetujui", "ditolak"] },
-        "catatanAdmin": { "type": "string", "description": "Catatan admin" },
+        "catatanAdmin": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -52,7 +87,7 @@
     },
     "MeterReading": {
       "title": "MeterReading",
-      "description": "Pencatatan angka meteran air bulanan pelanggan.",
+      "description": "Pencatatan meter air bulanan dengan audit koreksi.",
       "type": "object",
       "properties": {
         "customerId": { "type": "string" },
@@ -60,11 +95,17 @@
         "noMeter": { "type": "string" },
         "customerOwnerUid": { "type": "string" },
         "customerEmail": { "type": "string" },
-        "periode": { "type": "string", "description": "Format YYYY-MM" },
+        "periode": { "type": "string" },
+        "bulan": { "type": "integer" },
+        "tahun": { "type": "integer" },
         "meterAwal": { "type": "integer" },
         "meterAkhir": { "type": "integer" },
         "pemakaian": { "type": "integer" },
+        "tanggalCatat": { "type": "string" },
+        "namaPetugas": { "type": "string" },
         "catatan": { "type": "string" },
+        "isKoreksi": { "type": "boolean" },
+        "catatanAudit": { "type": "string" },
         "dicatatOlehUid": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -73,26 +114,34 @@
     },
     "Bill": {
       "title": "Bill",
-      "description": "Tagihan air bulanan dengan tarif Rp2.000/m3 dan beban Rp5.000 jika pemakaian < 8 m3.",
+      "description": "Tagihan air bulanan beserta salinan tarif bertingkat, biaya tambahan, pembayaran parsial, jatuh tempo tanggal 15, dan riwayat edit.",
       "type": "object",
       "properties": {
         "customerId": { "type": "string" },
         "customerNama": { "type": "string" },
         "noMeter": { "type": "string" },
         "rtRw": { "type": "string" },
+        "alamat": { "type": "string" },
         "customerOwnerUid": { "type": "string" },
         "customerEmail": { "type": "string" },
         "readingId": { "type": "string" },
         "periode": { "type": "string" },
+        "bulan": { "type": "integer" },
+        "tahun": { "type": "integer" },
         "meterAwal": { "type": "integer" },
         "meterAkhir": { "type": "integer" },
         "pemakaian": { "type": "integer" },
         "tarifPerM3": { "type": "integer" },
         "biayaPemakaian": { "type": "integer" },
         "biayaBeban": { "type": "integer" },
+        "biayaTambahan": { "type": "integer" },
+        "namaGolonganTarif": { "type": "string" },
         "totalTagihan": { "type": "integer" },
-        "status": { "type": "string", "enum": ["belum_bayar", "menunggu_verifikasi", "lunas", "ditolak"] },
-        "metodePembayaran": { "type": "string", "enum": ["", "tunai", "transfer"] },
+        "jumlahDibayar": { "type": "integer" },
+        "sisaTagihan": { "type": "integer" },
+        "jatuhTempo": { "type": "string" },
+        "status": { "type": "string", "enum": ["belum_bayar", "dibayar_sebagian", "menunggu_verifikasi", "lunas", "terlambat", "ditolak"] },
+        "metodePembayaran": { "type": "string" },
         "namaPengirimTransfer": { "type": "string" },
         "bankPengirim": { "type": "string" },
         "catatanTransfer": { "type": "string" },
@@ -101,6 +150,7 @@
         "nomorKuitansi": { "type": "string" },
         "dibayarPada": { "type": "string", "format": "date-time" },
         "diverifikasiOleh": { "type": "string" },
+        "riwayatPerubahan": { "type": "array", "items": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -115,9 +165,10 @@
     },
     "Payment": {
       "title": "Payment",
-      "description": "Catatan transaksi pembayaran tunai maupun transfer dan referensi kuitansi.",
+      "description": "Transaksi pembayaran penuh, sebagian, dan tunggakan.",
       "type": "object",
       "properties": {
+        "clientTxId": { "type": "string" },
         "billId": { "type": "string" },
         "customerId": { "type": "string" },
         "customerNama": { "type": "string" },
@@ -131,9 +182,12 @@
         "biayaPemakaian": { "type": "integer" },
         "biayaBeban": { "type": "integer" },
         "jumlahBayar": { "type": "integer" },
-        "metode": { "type": "string", "enum": ["tunai", "transfer"] },
+        "metode": { "type": "string", "enum": ["tunai", "transfer", "lainnya"] },
+        "jenisPembayaran": { "type": "string", "enum": ["penuh", "sebagian", "tunggakan"] },
         "status": { "type": "string", "enum": ["menunggu_verifikasi", "lunas", "ditolak"] },
         "nomorKuitansi": { "type": "string" },
+        "tanggalBayar": { "type": "string" },
+        "namaPetugas": { "type": "string" },
         "namaPengirim": { "type": "string" },
         "bankPengirim": { "type": "string" },
         "catatan": { "type": "string" },
@@ -149,49 +203,153 @@
         "catatan", "proofImageBase64", "diverifikasiOleh", "createdAt", "updatedAt"
       ]
     },
-    "AppConfig": {
-      "title": "AppConfig",
-      "description": "Pengaturan rekening transfer dan info resmi PAMSIMAS Weru.",
+    "CashIncome": {
+      "title": "CashIncome",
+      "description": "Pemasukan kas dari pembayaran tagihan maupun sumber lainnya.",
       "type": "object",
       "properties": {
+        "sumber": { "type": "string", "enum": ["tagihan_air", "lainnya"] },
+        "paymentId": { "type": "string" },
+        "billId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerNama": { "type": "string" },
+        "nominal": { "type": "integer" },
+        "tanggal": { "type": "string" },
+        "periode": { "type": "string" },
+        "keterangan": { "type": "string" },
+        "dicatatOlehUid": { "type": "string" },
+        "dicatatOlehNama": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sumber", "nominal", "tanggal", "periode", "keterangan", "dicatatOlehUid", "dicatatOlehNama", "createdAt", "updatedAt"]
+    },
+    "CashExpense": {
+      "title": "CashExpense",
+      "description": "Pengeluaran operasional dan perawatan kas PAMSIMAS.",
+      "type": "object",
+      "properties": {
+        "kategori": { "type": "string", "enum": ["perlengkapan", "perawatan", "operasional", "gaji_petugas", "lainnya"] },
+        "nominal": { "type": "integer" },
+        "tanggal": { "type": "string" },
+        "periode": { "type": "string" },
+        "keterangan": { "type": "string" },
+        "buktiBase64": { "type": "string" },
+        "dicatatOlehUid": { "type": "string" },
+        "dicatatOlehNama": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kategori", "nominal", "tanggal", "periode", "keterangan", "buktiBase64", "dicatatOlehUid", "dicatatOlehNama", "createdAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Pengaturan tarif air bertingkat, biaya tambahan, tanggal berlaku, saldo awal, dan rekening transfer.",
+      "type": "object",
+      "properties": {
+        "namaAplikasi": { "type": "string" },
+        "namaPengelola": { "type": "string" },
+        "tarifPerM3": { "type": "integer" },
+        "biayaTambahan": { "type": "integer" },
+        "biayaTambahanNolM3": { "type": "integer" },
+        "tariffTiers": { "type": "array", "items": { "type": "object" } },
+        "tanggalMulaiBerlakuTarif": { "type": "string" },
+        "tariffTiersBerikutnya": { "type": "array", "items": { "type": "object" } },
+        "biayaTambahanNolM3Berikutnya": { "type": "integer" },
+        "tanggalBerikutnyaMulaiBerlaku": { "type": "string" },
+        "terapkanBiayaTambahanSemua": { "type": "boolean" },
+        "modeBiayaTambahan": { "type": "string" },
+        "golonganTargetBiaya": { "type": "array", "items": { "type": "string" } },
+        "batasPemakaianBeban": { "type": "integer" },
+        "periodeMulaiBerlaku": { "type": "string" },
+        "tarifBerikutnyaPerM3": { "type": "integer" },
+        "biayaTambahanBerikutnya": { "type": "integer" },
+        "modeBiayaTambahanBerikutnya": { "type": "string" },
+        "golonganTargetBerikutnya": { "type": "array", "items": { "type": "string" } },
+        "periodeBerikutnyaMulaiBerlaku": { "type": "string" },
+        "riwayatTarif": { "type": "array", "items": { "type": "string" } },
+        "tanggalJatuhTempo": { "type": "integer" },
+        "saldoAwal": { "type": "integer" },
         "namaBank": { "type": "string" },
         "nomorRekening": { "type": "string" },
         "atasNama": { "type": "string" },
         "kontakAdmin": { "type": "string" },
         "catatanPembayaran": { "type": "string" },
+        "lastBackupInfo": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["namaBank", "nomorRekening", "atasNama", "kontakAdmin", "catatanPembayaran", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Pengumuman resmi PAMSIMAS untuk pelanggan.",
+      "type": "object",
+      "properties": {
+        "judul": { "type": "string" },
+        "isi": { "type": "string" },
+        "prioritas": { "type": "string", "enum": ["info", "penting", "darurat"] },
+        "aktif": { "type": "boolean" },
+        "tanggal": { "type": "string" },
+        "dibuatOlehUid": { "type": "string" },
+        "dibuatOlehNama": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["judul", "isi", "prioritas", "aktif", "tanggal", "dibuatOlehUid", "dibuatOlehNama", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Audit log seluruh aktivitas Admin & Admin Super.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorNama": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "aksi": { "type": "string" },
+        "targetCollection": { "type": "string" },
+        "targetId": { "type": "string" },
+        "detail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorNama", "actorRole", "aksi", "targetCollection", "targetId", "detail", "createdAt"]
+    },
+    "SyncQueueItem": {
+      "title": "SyncQueueItem",
+      "description": "Rekam antrean sinkronisasi offline & penyelesaian konflik.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "jenisOperasi": { "type": "string" },
+        "targetCollection": { "type": "string" },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "expectedRemoteUpdatedAtMillis": { "type": "integer" },
+        "payloadJson": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "synced", "conflict", "failed"] },
+        "conflictNote": { "type": "string" },
+        "remoteSummary": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txId", "actorUid", "jenisOperasi", "targetCollection", "targetId", "summary", "status", "createdAtMillis", "updatedAt"]
     }
   },
   "firestore": {
-    "/admins/{uid}": {
-      "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Daftar admin PAMSIMAS Weru."
-    },
-    "/customers/{customerId}": {
-      "schema": { "$ref": "#/entities/Customer" },
-      "description": "Koleksi master pelanggan Dusun Weru."
-    },
-    "/customer_requests/{uid}": {
-      "schema": { "$ref": "#/entities/CustomerRequest" },
-      "description": "Permintaan aktivasi/tautan akun pelanggan."
-    },
-    "/meter_readings/{readingId}": {
-      "schema": { "$ref": "#/entities/MeterReading" },
-      "description": "Riwayat pencatatan meteran bulanan."
-    },
-    "/bills/{billId}": {
-      "schema": { "$ref": "#/entities/Bill" },
-      "description": "Tagihan air bulanan dan bukti transfer."
-    },
-    "/payments/{paymentId}": {
-      "schema": { "$ref": "#/entities/Payment" },
-      "description": "Riwayat pembayaran dan kuitansi resmi."
-    },
-    "/app_config/{configId}": {
-      "schema": { "$ref": "#/entities/AppConfig" },
-      "description": "Konfigurasi info rekening dan kontak pengelola."
-    }
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Profil user dan role" },
+    "/admins/{uid}": { "schema": { "$ref": "#/entities/AdminUser" }, "description": "Admin Super dan Admin Biasa" },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Master pelanggan PAMSIMAS" },
+    "/customer_requests/{uid}": { "schema": { "$ref": "#/entities/CustomerRequest" }, "description": "Pengajuan tautan akun Google pelanggan" },
+    "/meter_readings/{readingId}": { "schema": { "$ref": "#/entities/MeterReading" }, "description": "Pencatatan meter air" },
+    "/bills/{billId}": { "schema": { "$ref": "#/entities/Bill" }, "description": "Tagihan air bulanan" },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" }, "description": "Riwayat pembayaran dan kuitansi" },
+    "/incomes/{incomeId}": { "schema": { "$ref": "#/entities/CashIncome" }, "description": "Pemasukan kas" },
+    "/expenses/{expenseId}": { "schema": { "$ref": "#/entities/CashExpense" }, "description": "Pengeluaran kas" },
+    "/settings/{settingId}": { "schema": { "$ref": "#/entities/AppSettings" }, "description": "Pengaturan utama, tarif bertingkat, dan jadwal tarif" },
+    "/app_config/{configId}": { "schema": { "$ref": "#/entities/AppSettings" }, "description": "Konfigurasi rekening kompatibilitas" },
+    "/announcements/{announcementId}": { "schema": { "$ref": "#/entities/Announcement" }, "description": "Pengumuman PAMSIMAS" },
+    "/activity_logs/{logId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Audit log aktivitas admin" },
+    "/sync_queue/{txId}": { "schema": { "$ref": "#/entities/SyncQueueItem" }, "description": "Ledger sinkronisasi transaksi offline" }
   }
 }

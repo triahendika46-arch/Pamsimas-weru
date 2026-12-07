@@ -81,6 +81,7 @@ abstract class FirestoreEmulatorTestBase {
         val user = checkNotNull(result.user) { "User auth failed" }
         if (markVerified) {
           markEmailVerifiedInAuthEmulator(user.uid)
+          user.reload().await()
           user.getIdToken(true).await()
         }
         user.uid

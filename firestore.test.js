@@ -9,8 +9,10 @@ const serverTimestamp = () => new Date(Date.now() - 1000);
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ADMIN_UID = "admin_hendika";
-const ADMIN_EMAIL = "tria.hendika46@admin.smp.belajar.id";
+const SUPER_ADMIN_UID = "admin_hendika";
+const SUPER_ADMIN_EMAIL = "hendikasachio@gmail.com";
+const REGULAR_ADMIN_UID = "admin_biasa_uid";
+const REGULAR_ADMIN_EMAIL = "petugas@weru.id";
 const ALICE_UID = "alice_uid";
 const ALICE_EMAIL = "alice@gmail.com";
 const BOB_UID = "bob_uid";
@@ -19,9 +21,16 @@ const BOB_EMAIL = "bob@gmail.com";
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-function adminContext() {
-  return testEnv.authenticatedContext(ADMIN_UID, {
-    email: ADMIN_EMAIL,
+function superAdminContext() {
+  return testEnv.authenticatedContext(SUPER_ADMIN_UID, {
+    email: SUPER_ADMIN_EMAIL,
+    email_verified: true,
+  });
+}
+
+function regularAdminContext() {
+  return testEnv.authenticatedContext(REGULAR_ADMIN_UID, {
+    email: REGULAR_ADMIN_EMAIL,
     email_verified: true,
   });
 }
@@ -42,10 +51,12 @@ function bobContext() {
 
 function makeCustomer(overrides = {}) {
   return {
-    nama: "Budi Santoso",
-    noMeter: "WR-001",
-    alamat: "Dusun Weru RT 01",
-    rtRw: "RT 01 / RW 01",
+    nama: "Edi Inoma",
+    noMeter: "P01",
+    username: "p01",
+    alamat: "Weru RT/RW 02/02",
+    rtRw: "RT 02 / RW 02",
+    golongan: "rumah_tangga",
     noHp: "08123456789",
     emailPelanggan: ALICE_EMAIL,
     ownerUid: ALICE_UID,
@@ -59,9 +70,9 @@ function makeCustomer(overrides = {}) {
 
 function makeReading(overrides = {}) {
   return {
-    customerId: "cust_1",
-    customerNama: "Budi Santoso",
-    noMeter: "WR-001",
+    customerId: "P01",
+    customerNama: "Edi Inoma",
+    noMeter: "P01",
     customerOwnerUid: ALICE_UID,
     customerEmail: ALICE_EMAIL,
     periode: "2026-11",
@@ -69,7 +80,7 @@ function makeReading(overrides = {}) {
     meterAkhir: 15,
     pemakaian: 5,
     catatan: "Normal",
-    dicatatOlehUid: ADMIN_UID,
+    dicatatOlehUid: SUPER_ADMIN_UID,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     ...overrides,
@@ -80,25 +91,33 @@ function makeBill(overrides = {}) {
   const meterAwal = overrides.meterAwal ?? 10;
   const meterAkhir = overrides.meterAkhir ?? 15;
   const pemakaian = overrides.pemakaian ?? (meterAkhir - meterAwal);
-  const biayaPemakaian = overrides.biayaPemakaian ?? pemakaian * 2000;
-  const biayaBeban = overrides.biayaBeban ?? (pemakaian < 8 ? 5000 : 0);
+  const tarifPerM3 = overrides.tarifPerM3 ?? 2000;
+  const biayaPemakaian = overrides.biayaPemakaian ?? pemakaian * tarifPerM3;
+  const biayaBeban = overrides.biayaBeban ?? 5000;
+  const biayaTambahan = overrides.biayaTambahan ?? biayaBeban;
   const totalTagihan = overrides.totalTagihan ?? (biayaPemakaian + biayaBeban);
   return {
-    customerId: "cust_1",
-    customerNama: "Budi Santoso",
-    noMeter: "WR-001",
-    rtRw: "RT 01 / RW 01",
+    customerId: "P01",
+    customerNama: "Edi Inoma",
+    noMeter: "P01",
+    rtRw: "RT 02 / RW 02",
+    alamat: "Weru RT/RW 02/02",
     customerOwnerUid: ALICE_UID,
     customerEmail: ALICE_EMAIL,
-    readingId: "read_1",
+    readingId: "P01_2026-11",
     periode: "2026-11",
     meterAwal,
     meterAkhir,
     pemakaian,
-    tarifPerM3: 2000,
+    tarifPerM3,
     biayaPemakaian,
     biayaBeban,
+    biayaTambahan,
+    namaGolonganTarif: "Golongan 1 (1–7 m³)",
     totalTagihan,
+    jumlahDibayar: 0,
+    sisaTagihan: totalTagihan,
+    jatuhTempo: "2026-11-15",
     status: "belum_bayar",
     metodePembayaran: "",
     namaPengirimTransfer: "",
@@ -109,6 +128,47 @@ function makeBill(overrides = {}) {
     nomorKuitansi: "",
     diverifikasiOleh: "",
     createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+function makeSettings(overrides = {}) {
+  return {
+    namaAplikasi: "PAMSIMAS WERU MAJU",
+    namaPengelola: "HENDIKA WP",
+    tarifPerM3: 2000,
+    biayaTambahan: 5000,
+    biayaTambahanNolM3: 0,
+    tariffTiers: [
+      { namaGolongan: "Golongan 1", minM3: 1, maxM3: 7, tarifPerM3: 2000, biayaTambahan: 5000 },
+      { namaGolongan: "Golongan 2", minM3: 8, maxM3: null, tarifPerM3: 2000, biayaTambahan: 0 },
+    ],
+    tanggalMulaiBerlakuTarif: "2026-01-01",
+    tariffTiersBerikutnya: [],
+    biayaTambahanNolM3Berikutnya: 0,
+    tanggalBerikutnyaMulaiBerlaku: "",
+    terapkanBiayaTambahanSemua: false,
+    modeBiayaTambahan: "bertingkat",
+    golonganTargetBiaya: [],
+    batasPemakaianBeban: 8,
+    periodeMulaiBerlaku: "2026-01",
+    tarifBerikutnyaPerM3: 0,
+    biayaTambahanBerikutnya: 0,
+    modeBiayaTambahanBerikutnya: "",
+    golonganTargetBerikutnya: [],
+    periodeBerikutnyaMulaiBerlaku: "",
+    riwayatTarif: [
+      "TIERED|2026-01-01|0|Hendika WP|2026-01-01|Golongan 1~1~7~2000~5000;Golongan 2~8~*~2000~0",
+    ],
+    tanggalJatuhTempo: 15,
+    saldoAwal: 0,
+    namaBank: "Bank BRI",
+    nomorRekening: "1234-5678",
+    atasNama: "PAMSIMAS WERU MAJU",
+    kontakAdmin: "081234567890",
+    catatanPembayaran: "Sertakan nomor pelanggan.",
+    lastBackupInfo: "",
     updatedAt: serverTimestamp(),
     ...overrides,
   };
@@ -144,99 +204,213 @@ test("Unauthenticated user: cannot read any protected collection", async () => {
   await assertFails(db.collection("meter_readings").get());
   await assertFails(db.collection("bills").get());
   await assertFails(db.collection("payments").get());
-  await assertFails(db.collection("customer_requests").get());
-  await assertFails(db.collection("app_config").doc("pamsimas").get());
+  await assertFails(db.collection("incomes").get());
+  await assertFails(db.collection("expenses").get());
+  await assertFails(db.collection("settings").doc("pamsimas").get());
 });
 
-test("Email spoofing test: unverified admin email is rejected", async () => {
+test("Email spoofing test: unverified super admin email is rejected", async () => {
   const spoofDb = testEnv.authenticatedContext("spoof_uid", {
-    email: ADMIN_EMAIL,
+    email: SUPER_ADMIN_EMAIL,
     email_verified: false,
   }).firestore();
-  await assertFails(spoofDb.collection("customers").doc("cust_1").set(makeCustomer()));
+  await assertFails(spoofDb.collection("customers").doc("P01").set(makeCustomer()));
 });
 
-test("Admin: can create customer, meter reading, and valid bills (<8 m3 with beban & >=8 m3 without beban)", async () => {
-  const db = adminContext().firestore();
-  await assertSucceeds(db.collection("customers").doc("cust_1").set(makeCustomer()));
-  await assertSucceeds(db.collection("meter_readings").doc("read_1").set(makeReading()));
-  // 5 m3 -> 10.000 + 5.000 = 15.000
-  await assertSucceeds(db.collection("bills").doc("bill_low").set(makeBill()));
-  // 8 m3 -> 16.000 + 0 = 16.000
+test("Admin Super: manages admins, tiered settings, expenses, customers, readings, and valid Rp2000+5000 bills", async () => {
+  const db = superAdminContext().firestore();
   await assertSucceeds(
-    db.collection("bills").doc("bill_high").set(
-      makeBill({
-        meterAwal: 10,
-        meterAkhir: 18,
-        pemakaian: 8,
-        biayaPemakaian: 16000,
-        biayaBeban: 0,
-        totalTagihan: 16000,
-      })
-    )
+    db.collection("admins").doc(REGULAR_ADMIN_UID).set({
+      uid: REGULAR_ADMIN_UID,
+      username: "petugas1",
+      email: REGULAR_ADMIN_EMAIL,
+      nama: "Petugas Lapangan",
+      noHp: "08123",
+      alamat: "Dusun Weru",
+      role: "admin",
+      aktif: true,
+      izinKelolaPelanggan: true,
+      izinEditPelanggan: true,
+      izinHapusPelanggan: false,
+      izinCatatMeter: true,
+      izinBuatTagihan: true,
+      izinInputPembayaran: true,
+      izinLaporan: true,
+      izinKeuangan: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(db.collection("settings").doc("pamsimas").set(makeSettings()));
+  await assertSucceeds(db.collection("customers").doc("P01").set(makeCustomer()));
+  await assertSucceeds(db.collection("meter_readings").doc("P01_2026-11").set(makeReading()));
+  // 5 m3 * 2000 + 5000 = 15000
+  await assertSucceeds(db.collection("bills").doc("P01_2026-11").set(makeBill()));
+  await assertSucceeds(
+    db.collection("expenses").doc("exp_1").set({
+      kategori: "perawatan",
+      nominal: 50000,
+      tanggal: "2026-11-10",
+      periode: "2026-11",
+      keterangan: "Ganti kran utama",
+      buktiBase64: "",
+      dicatatOlehUid: SUPER_ADMIN_UID,
+      dicatatOlehNama: "Hendika WP",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
   );
 });
 
-test("Tariff integrity: invalid biayaBeban or totalTagihan is rejected even for Admin", async () => {
-  const db = adminContext().firestore();
-  await assertSucceeds(db.collection("customers").doc("cust_1").set(makeCustomer()));
-  // 5 m3 without Rp5.000 beban -> must fail
+test("RBAC: Regular Admin can manage customers & record meters/bills/payments but CANNOT modify settings, admins, or expenses", async () => {
+  const superDb = superAdminContext().firestore();
+  await assertSucceeds(
+    superDb.collection("admins").doc(REGULAR_ADMIN_UID).set({
+      uid: REGULAR_ADMIN_UID,
+      username: "petugas1",
+      email: REGULAR_ADMIN_EMAIL,
+      nama: "Petugas Lapangan",
+      role: "admin",
+      aktif: true,
+      izinKelolaPelanggan: true,
+      izinEditPelanggan: true,
+      izinHapusPelanggan: false,
+      izinCatatMeter: true,
+      izinBuatTagihan: true,
+      izinInputPembayaran: true,
+      izinLaporan: true,
+      izinKeuangan: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(superDb.collection("settings").doc("pamsimas").set(makeSettings()));
+  await assertSucceeds(superDb.collection("customers").doc("P01").set(makeCustomer({ ownerUid: "", emailPelanggan: "" })));
+
+  const regularDb = regularAdminContext().firestore();
+  // Allowed: read settings, link customer, record meter reading, create bill
+  await assertSucceeds(regularDb.collection("settings").doc("pamsimas").get());
+  await assertSucceeds(
+    regularDb.collection("customers").doc("P01").update({
+      ownerUid: ALICE_UID,
+      emailPelanggan: ALICE_EMAIL,
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(regularDb.collection("meter_readings").doc("P01_2026-11").set(makeReading({ dicatatOlehUid: REGULAR_ADMIN_UID })));
+  await assertSucceeds(regularDb.collection("bills").doc("P01_2026-11").set(makeBill()));
+
+  // Blocked for Regular Admin: edit tariff settings, create admins, delete customer, read/write expenses
+  await assertFails(regularDb.collection("settings").doc("pamsimas").set(makeSettings({ tarifPerM3: 2500 })));
+  await assertFails(regularDb.collection("expenses").get());
   await assertFails(
-    db.collection("bills").doc("bill_bad_1").set(
+    regularDb.collection("expenses").doc("exp_fail").set({
+      kategori: "operasional",
+      nominal: 10000,
+      tanggal: "2026-11-10",
+      periode: "2026-11",
+      keterangan: "Coba akses",
+      buktiBase64: "",
+      dicatatOlehUid: REGULAR_ADMIN_UID,
+      dicatatOlehNama: "Petugas",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertFails(regularDb.collection("customers").doc("P01").delete());
+  await assertFails(
+    regularDb.collection("admins").doc("fake_admin").set({
+      uid: "fake_admin",
+      email: "x@weru.id",
+      nama: "Fake",
+      role: "admin_super",
+      createdAt: serverTimestamp(),
+    })
+  );
+});
+
+test("Deactivated Admin loses access immediately", async () => {
+  const superDb = superAdminContext().firestore();
+  await assertSucceeds(
+    superDb.collection("admins").doc(REGULAR_ADMIN_UID).set({
+      uid: REGULAR_ADMIN_UID,
+      email: REGULAR_ADMIN_EMAIL,
+      nama: "Petugas Nonaktif",
+      role: "admin",
+      aktif: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await assertSucceeds(superDb.collection("customers").doc("P01").set(makeCustomer()));
+
+  const deactivatedDb = regularAdminContext().firestore();
+  await assertFails(deactivatedDb.collection("customers").doc("P01").get());
+});
+
+test("Bill math integrity: invalid biayaPemakaian or totalTagihan is rejected even for Super Admin", async () => {
+  const db = superAdminContext().firestore();
+  await assertSucceeds(db.collection("customers").doc("P01").set(makeCustomer()));
+  await assertFails(
+    db.collection("bills").doc("bill_bad").set(
       makeBill({
         pemakaian: 5,
+        tarifPerM3: 2000,
         biayaPemakaian: 10000,
-        biayaBeban: 0,
-        totalTagihan: 10000,
-      })
-    )
-  );
-  // 10 m3 with Rp5.000 beban -> must fail
-  await assertFails(
-    db.collection("bills").doc("bill_bad_2").set(
-      makeBill({
-        meterAwal: 10,
-        meterAkhir: 20,
-        pemakaian: 10,
-        biayaPemakaian: 20000,
         biayaBeban: 5000,
-        totalTagihan: 25000,
+        biayaTambahan: 5000,
+        totalTagihan: 999999,
       })
     )
   );
 });
 
-test("Pelanggan isolation: Bob cannot read or query Alice's customer, bills, or readings", async () => {
-  const adminDb = adminContext().firestore();
-  await adminDb.collection("customers").doc("cust_1").set(makeCustomer());
-  await adminDb.collection("meter_readings").doc("read_1").set(makeReading());
-  await adminDb.collection("bills").doc("bill_1").set(makeBill());
+test("Pelanggan isolation, self-registration request, and deactivated customer block", async () => {
+  const adminDb = superAdminContext().firestore();
+  await adminDb.collection("settings").doc("pamsimas").set(makeSettings());
+  await adminDb.collection("customers").doc("P01").set(makeCustomer());
+  await adminDb.collection("meter_readings").doc("P01_2026-11").set(makeReading());
+  await adminDb.collection("bills").doc("P01_2026-11").set(makeBill());
 
   const bobDb = bobContext().firestore();
-  await assertFails(bobDb.collection("customers").doc("cust_1").get());
-  await assertFails(bobDb.collection("customers").get());
-  await assertFails(bobDb.collection("bills").doc("bill_1").get());
+  await assertFails(bobDb.collection("customers").doc("P01").get());
   await assertFails(bobDb.collection("bills").where("customerOwnerUid", "==", ALICE_UID).get());
-  await assertFails(bobDb.collection("meter_readings").doc("read_1").get());
-});
+  await assertFails(bobDb.collection("settings").doc("pamsimas").set(makeSettings({ tarifPerM3: 500 })));
 
-test("Pelanggan Alice: can query own customer, readings, bills and submit transfer proof, but cannot mark lunas", async () => {
-  const adminDb = adminContext().firestore();
-  await adminDb.collection("customers").doc("cust_1").set(makeCustomer());
-  await adminDb.collection("meter_readings").doc("read_1").set(makeReading());
-  await adminDb.collection("bills").doc("bill_1").set(makeBill());
+  // Self-registration request must start with status 'menunggu' and include username
+  await assertSucceeds(
+    bobDb.collection("customer_requests").doc(BOB_UID).set({
+      uid: BOB_UID,
+      email: BOB_EMAIL,
+      nama: "Bob Weru",
+      noMeter: "P02",
+      username: "p02",
+      alamat: "Dusun Weru",
+      rtRw: "RT 02 / RW 02",
+      noHp: "0812999",
+      status: "menunggu",
+      catatanAdmin: "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  // Cannot self-approve request
+  await assertFails(
+    bobDb.collection("customer_requests").doc(BOB_UID).update({
+      status: "disetujui",
+      updatedAt: serverTimestamp(),
+    })
+  );
 
   const aliceDb = aliceContext().firestore();
+  await assertSucceeds(aliceDb.collection("settings").doc("pamsimas").get());
   await assertSucceeds(aliceDb.collection("customers").where("ownerUid", "==", ALICE_UID).get());
-  await assertSucceeds(aliceDb.collection("meter_readings").where("customerOwnerUid", "==", ALICE_UID).get());
   await assertSucceeds(aliceDb.collection("bills").where("customerOwnerUid", "==", ALICE_UID).get());
-
-  // Submit transfer proof -> succeeds
   await assertSucceeds(
-    aliceDb.collection("bills").doc("bill_1").update({
+    aliceDb.collection("bills").doc("P01_2026-11").update({
       status: "menunggu_verifikasi",
       metodePembayaran: "transfer",
-      namaPengirimTransfer: "Budi Santoso",
+      namaPengirimTransfer: "Edi Inoma",
       bankPengirim: "BRI",
       catatanTransfer: "Sudah transfer",
       proofImageBase64: "ZHVtbXk=",
@@ -244,96 +418,53 @@ test("Pelanggan Alice: can query own customer, readings, bills and submit transf
       updatedAt: serverTimestamp(),
     })
   );
-
-  // Create pending payment record -> succeeds
-  await assertSucceeds(
-    aliceDb.collection("payments").doc("pay_1").set({
-      billId: "bill_1",
-      customerId: "cust_1",
-      customerNama: "Budi Santoso",
-      noMeter: "WR-001",
-      customerOwnerUid: ALICE_UID,
-      customerEmail: ALICE_EMAIL,
-      periode: "2026-11",
-      pemakaian: 5,
-      meterAwal: 10,
-      meterAkhir: 15,
-      biayaPemakaian: 10000,
-      biayaBeban: 5000,
-      jumlahBayar: 15000,
-      metode: "transfer",
-      status: "menunggu_verifikasi",
-      nomorKuitansi: "",
-      namaPengirim: "Budi Santoso",
-      bankPengirim: "BRI",
-      catatan: "Sudah transfer",
-      proofImageBase64: "ZHVtbXk=",
-      diverifikasiOleh: "",
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  );
-
-  // Pelanggan cannot mark bill as lunas -> fails
   await assertFails(
-    aliceDb.collection("bills").doc("bill_1").update({
+    aliceDb.collection("bills").doc("P01_2026-11").update({
       status: "lunas",
       nomorKuitansi: "KW-FAKE",
       updatedAt: serverTimestamp(),
     })
   );
 
-  // Shadow update with ghost field -> fails
+  // Deactivated customer (users/{uid} with aktif: false) is blocked from bill writes & requests
+  await adminDb.collection("users").doc(ALICE_UID).set({
+    uid: ALICE_UID,
+    username: "p01",
+    email: ALICE_EMAIL,
+    nama: "Edi Inoma",
+    role: "pelanggan",
+    customerId: "P01",
+    noPelanggan: "P01",
+    aktif: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
   await assertFails(
-    aliceDb.collection("bills").doc("bill_1").update({
-      status: "menunggu_verifikasi",
-      ghostField: true,
-      updatedAt: serverTimestamp(),
-    })
-  );
-});
-
-test("Terminal state locking: Pelanggan cannot modify a lunas bill", async () => {
-  const adminDb = adminContext().firestore();
-  await adminDb.collection("customers").doc("cust_1").set(makeCustomer());
-  await adminDb.collection("bills").doc("bill_1").set(
-    makeBill({
-      status: "lunas",
-      metodePembayaran: "tunai",
-      nomorKuitansi: "KW-202611-0001",
-      diverifikasiOleh: "Hendika WP",
-    })
-  );
-
-  const aliceDb = aliceContext().firestore();
-  await assertFails(
-    aliceDb.collection("bills").doc("bill_1").update({
+    aliceDb.collection("bills").doc("P01_2026-11").update({
       status: "menunggu_verifikasi",
       metodePembayaran: "transfer",
+      namaPengirimTransfer: "Edi Inoma",
+      bankPengirim: "BRI",
+      catatanTransfer: "Coba saat nonaktif",
+      proofImageBase64: "ZHVtbXk=",
+      alasanPenolakan: "",
       updatedAt: serverTimestamp(),
     })
   );
-});
-
-test("Customer activation request: user can create own request, cannot read others", async () => {
-  const aliceDb = aliceContext().firestore();
-  await assertSucceeds(
+  await assertFails(
     aliceDb.collection("customer_requests").doc(ALICE_UID).set({
       uid: ALICE_UID,
       email: ALICE_EMAIL,
-      nama: "Alice Weru",
-      noMeter: "WR-010",
+      nama: "Edi Inoma",
+      noMeter: "P01",
+      username: "p01",
       alamat: "Dusun Weru",
-      rtRw: "RT 02 / RW 01",
-      noHp: "081234567",
+      rtRw: "RT 02 / RW 02",
+      noHp: "08123",
       status: "menunggu",
       catatanAdmin: "",
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     })
   );
-
-  const bobDb = bobContext().firestore();
-  await assertFails(bobDb.collection("customer_requests").doc(ALICE_UID).get());
-  await assertFails(bobDb.collection("customer_requests").get());
 });

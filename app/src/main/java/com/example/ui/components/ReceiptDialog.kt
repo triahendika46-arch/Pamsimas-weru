@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -26,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.data.model.AppSettings
 import com.example.data.model.Bill
 import com.example.data.model.Payment
 import com.example.domain.TariffCalculator
@@ -48,18 +51,22 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LeafGreenSecondary
 import com.example.ui.theme.StatusPaidBg
 import com.example.ui.theme.StatusPaidText
+import com.example.ui.theme.StatusPendingBg
+import com.example.ui.theme.StatusPendingText
 import com.example.ui.theme.WaterBluePrimary
 import com.example.util.ImageUtils
+import com.example.util.PdfUtils
 import com.example.util.ReceiptUtils
 
 @Composable
 fun ReceiptDialog(
   bill: Bill? = null,
   payment: Payment? = null,
+  settings: AppSettings = AppSettings(),
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
-  val title = "Kuitansi Pembayaran PAMSIMAS Weru"
+  val title = "Kuitansi Pembayaran PAMSIMAS Weru Maju"
 
   val receiptNo = bill?.nomorKuitansi ?: payment?.nomorKuitansi ?: "-"
   val customerName = bill?.customerNama ?: payment?.customerNama ?: "-"
@@ -68,18 +75,32 @@ fun ReceiptDialog(
   val meterAwal = bill?.meterAwal ?: payment?.meterAwal ?: 0L
   val meterAkhir = bill?.meterAkhir ?: payment?.meterAkhir ?: 0L
   val pemakaian = bill?.pemakaian ?: payment?.pemakaian ?: 0L
+  val namaGolonganTarif = bill?.namaGolonganTarif.orEmpty()
+  val tarifPerM3 = bill?.tarifPerM3 ?: settings.tarifPerM3
   val biayaAir = bill?.biayaPemakaian ?: payment?.biayaPemakaian ?: 0L
-  val biayaBeban = bill?.biayaBeban ?: payment?.biayaBeban ?: 0L
-  val total = bill?.totalTagihan ?: payment?.jumlahBayar ?: 0L
-  val metode = when (bill?.metodePembayaran ?: payment?.metode) {
+  val biayaTambahan = bill?.effectiveBiayaTambahan ?: payment?.biayaBeban ?: 0L
+  val totalTagihan = bill?.totalTagihan ?: (biayaAir + biayaTambahan)
+  val totalDibayar = payment?.jumlahBayar ?: bill?.jumlahDibayar?.takeIf { it > 0L } ?: totalTagihan
+  val kelebihanBayar = payment?.kelebihanBayar ?: bill?.kelebihanBayar ?: 0L
+  val kreditDigunakan = payment?.saldoKreditDigunakan ?: bill?.saldoKreditDigunakan ?: 0L
+  val sisaTagihan = bill?.effectiveSisaTagihan ?: 0L
+  val isPartial = bill?.status == "kurang_bayar" || bill?.status == "dibayar_sebagian" || (sisaTagihan > 0L && totalDibayar < totalTagihan)
+  val isOverpay = bill?.status == "lebih_bayar" || kelebihanBayar > 0L
+
+  val metode = when (payment?.metode ?: bill?.metodePembayaran) {
     "tunai" -> "Tunai"
     "transfer" -> "Transfer Bank"
+    "lainnya" -> "Lainnya"
     else -> "-"
   }
-  val tanggal = ReceiptUtils.formatTimestamp(
-    bill?.dibayarPada ?: bill?.updatedAt ?: payment?.updatedAt ?: payment?.createdAt
-  )
-  val verifier = (bill?.diverifikasiOleh ?: payment?.diverifikasiOleh).orEmpty().ifBlank { "Hendika WP" }
+  val tanggal = payment?.tanggalBayar?.ifBlank { null }
+    ?: bill?.tanggalBayar?.ifBlank { null }
+    ?: ReceiptUtils.formatTimestamp(
+      bill?.dibayarPada ?: bill?.updatedAt ?: payment?.updatedAt ?: payment?.createdAt
+    )
+  val verifier = (payment?.namaPetugas ?: payment?.diverifikasiOleh ?: bill?.namaPetugas?.ifBlank { null } ?: bill?.diverifikasiOleh)
+    .orEmpty()
+    .ifBlank { settings.namaPengelola }
   val shareBody = when {
     bill != null -> ReceiptUtils.buildReceiptShareText(bill)
     payment != null -> ReceiptUtils.buildPaymentReceiptShareText(payment)
@@ -124,7 +145,7 @@ fun ReceiptDialog(
                   color = Color.White
                 )
                 Text(
-                  text = "PAMSIMAS WERU BY HENDIKA WP",
+                  text = "${settings.namaAplikasi} by ${settings.namaPengelola}",
                   style = MaterialTheme.typography.labelSmall,
                   color = Color.White.copy(alpha = 0.9f)
                 )
@@ -142,7 +163,7 @@ fun ReceiptDialog(
 
         Column(modifier = Modifier.padding(18.dp)) {
           Surface(
-            color = StatusPaidBg,
+            color = if (isPartial) StatusPendingBg else StatusPaidBg,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier.fillMaxWidth()
           ) {
@@ -154,14 +175,18 @@ fun ReceiptDialog(
               Icon(
                 imageVector = Icons.Rounded.CheckCircle,
                 contentDescription = null,
-                tint = StatusPaidText,
+                tint = if (isPartial) StatusPendingText else StatusPaidText,
                 modifier = Modifier.size(18.dp)
               )
               Spacer(modifier = Modifier.width(6.dp))
               Text(
-                text = "PEMBAYARAN LUNAS • $metode",
+                text = when {
+                  isOverpay -> "PEMBAYARAN LUNAS (LEBIH BAYAR) • $metode"
+                  isPartial -> "KURANG BAYAR (SEBAGIAN) • $metode"
+                  else -> "PEMBAYARAN LUNAS • $metode"
+                },
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = StatusPaidText
+                color = if (isPartial) StatusPendingText else StatusPaidText
               )
             }
           }
@@ -170,19 +195,36 @@ fun ReceiptDialog(
           ReceiptRow("No. Kuitansi", receiptNo, mono = true)
           ReceiptRow("Periode Tagihan", periode)
           ReceiptRow("Nama Pelanggan", customerName)
-          ReceiptRow("No. Meteran", noMeter, mono = true)
+          ReceiptRow("No. Pelanggan", noMeter, mono = true)
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
           ReceiptRow("Meter Awal", "$meterAwal m³", mono = true)
           ReceiptRow("Meter Akhir", "$meterAkhir m³", mono = true)
           ReceiptRow("Pemakaian Air", "$pemakaian m³", mono = true)
-          ReceiptRow("Biaya Air (Rp2.000/m³)", TariffCalculator.formatRupiah(biayaAir), mono = true)
+          if (namaGolonganTarif.isNotBlank()) {
+            ReceiptRow("Golongan Tarif", namaGolonganTarif)
+          }
           ReceiptRow(
-            if (biayaBeban > 0L) "Beban (< 8 m³)" else "Biaya Beban",
-            TariffCalculator.formatRupiah(biayaBeban),
+            "Biaya Air (${TariffCalculator.formatRupiah(tarifPerM3)}/m³)",
+            TariffCalculator.formatRupiah(biayaAir),
             mono = true
           )
+          ReceiptRow(
+            "Biaya Tambahan",
+            TariffCalculator.formatRupiah(biayaTambahan),
+            mono = true
+          )
+          if (kreditDigunakan > 0L) {
+            ReceiptRow("Pakai Saldo Kredit", TariffCalculator.formatRupiah(kreditDigunakan), mono = true)
+          }
+          if (isPartial) {
+            ReceiptRow("Total Tagihan", TariffCalculator.formatRupiah(totalTagihan), mono = true)
+            ReceiptRow("Sisa Tagihan", TariffCalculator.formatRupiah(sisaTagihan), mono = true)
+          }
+          if (kelebihanBayar > 0L) {
+            ReceiptRow("Kelebihan (Saldo Kredit)", TariffCalculator.formatRupiah(kelebihanBayar), mono = true)
+          }
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
@@ -192,12 +234,12 @@ fun ReceiptDialog(
             verticalAlignment = Alignment.CenterVertically
           ) {
             Text(
-              text = "TOTAL BAYAR",
+              text = "TOTAL DIBAYAR",
               style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
               color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-              text = TariffCalculator.formatRupiah(total),
+              text = TariffCalculator.formatRupiah(totalDibayar),
               style = MaterialTheme.typography.titleLarge.copy(
                 fontFamily = JetBrainsMono,
                 fontWeight = FontWeight.Bold
@@ -208,22 +250,41 @@ fun ReceiptDialog(
 
           HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
 
-          ReceiptRow("Waktu Lunas", tanggal)
+          ReceiptRow("Waktu Bayar", tanggal)
           ReceiptRow("Petugas / Admin", verifier)
 
           Spacer(modifier = Modifier.height(16.dp))
 
-          Button(
-            onClick = { ReceiptUtils.shareText(context, title, shareBody) },
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("share_receipt_button"),
-            colors = ButtonDefaults.buttonColors(containerColor = LeafGreenSecondary),
-            shape = RoundedCornerShape(14.dp)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Bagikan Kuitansi")
+            OutlinedButton(
+              onClick = {
+                val pdf = PdfUtils.createReceiptPdf(context, bill, payment, settings)
+                PdfUtils.printPdfFile(context, pdf, "Kuitansi_$receiptNo")
+              },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("print_receipt_pdf_button"),
+              shape = RoundedCornerShape(14.dp)
+            ) {
+              Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Cetak / PDF")
+            }
+            Button(
+              onClick = { ReceiptUtils.shareText(context, title, shareBody) },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("share_receipt_button"),
+              colors = ButtonDefaults.buttonColors(containerColor = LeafGreenSecondary),
+              shape = RoundedCornerShape(14.dp)
+            ) {
+              Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Bagikan")
+            }
           }
         }
       }
@@ -288,7 +349,7 @@ fun ProofImagePreviewDialog(
         if (bitmap != null) {
           Image(
             bitmap = bitmap,
-            contentDescription = "Bukti transfer",
+            contentDescription = "Bukti",
             modifier = Modifier
               .fillMaxWidth()
               .height(360.dp)
@@ -297,7 +358,7 @@ fun ProofImagePreviewDialog(
           )
         } else {
           Text(
-            text = "Gambar bukti transfer tidak dapat dimuat.",
+            text = "Gambar tidak dapat dimuat.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.error
           )
