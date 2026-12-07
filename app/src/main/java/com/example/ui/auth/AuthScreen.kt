@@ -39,6 +39,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +64,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -97,7 +97,16 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun AuthScreen(
-  onAuthSuccess: () -> Unit
+  externalErrorMessage: String? = null,
+  externalSuccessMessage: String? = null,
+  onClearExternalError: () -> Unit = {},
+  onClearExternalSuccess: () -> Unit = {},
+  onReportExternalError: (String) -> Unit = {},
+  onReportExternalSuccess: (String) -> Unit = {},
+  selectedLoginRole: String = "pelanggan",
+  onSelectLoginRole: (String) -> Unit = {},
+  onSetSelfRegisteringCustomer: (Boolean) -> Unit = {},
+  onAuthSuccess: () -> Unit = {}
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -109,6 +118,10 @@ fun AuthScreen(
   var password by remember { mutableStateOf("") }
   var passwordVisible by remember { mutableStateOf(false) }
   var isRegisterMode by remember { mutableStateOf(false) }
+
+  // Tampilkan pesan dari MainActivity (misal: akun ditolak / dinonaktifkan)
+  val displayError = externalErrorMessage ?: errorMessage
+  val displaySuccess = externalSuccessMessage
 
   LaunchedEffect(Unit) {
     attemptAutoSignIn(
@@ -219,6 +232,29 @@ fun AuthScreen(
 
               Spacer(modifier = Modifier.height(14.dp))
 
+              // PILIH ROLE LOGIN - ini yang ditunggu MainActivity
+              Text(text = "Masuk Sebagai:", style = MaterialTheme.typography.labelMedium)
+              Spacer(modifier = Modifier.height(6.dp))
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                  selected = selectedLoginRole == "pelanggan",
+                  onClick = { onSelectLoginRole("pelanggan") },
+                  label = { Text("Pelanggan") }
+                )
+                FilterChip(
+                  selected = selectedLoginRole == "admin",
+                  onClick = { onSelectLoginRole("admin") },
+                  label = { Text("Admin") }
+                )
+                FilterChip(
+                  selected = selectedLoginRole == "admin_super",
+                  onClick = { onSelectLoginRole("admin_super") },
+                  label = { Text("Admin Super") }
+                )
+              }
+
+              Spacer(modifier = Modifier.height(14.dp))
+
               OutlinedTextField(
                 value = email,
                 onValueChange = { email = it },
@@ -249,7 +285,7 @@ fun AuthScreen(
                 shape = RoundedCornerShape(12.dp)
               )
 
-              if (errorMessage != null) {
+              if (displayError != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                   color = MaterialTheme.colorScheme.errorContainer,
@@ -257,11 +293,33 @@ fun AuthScreen(
                   modifier = Modifier.fillMaxWidth()
                 ) {
                   Text(
-                    text = errorMessage!!,
+                    text = displayError,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(10.dp)
                   )
+                }
+                TextButton(onClick = { onClearExternalError(); errorMessage = null }) {
+                  Text("Tutup Pesan")
+                }
+              }
+
+              if (displaySuccess != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                  color = LeafGreenContainer,
+                  shape = RoundedCornerShape(10.dp),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Text(
+                    text = displaySuccess,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LeafGreenOnContainer,
+                    modifier = Modifier.padding(10.dp)
+                  )
+                }
+                TextButton(onClick = { onClearExternalSuccess() }) {
+                  Text("Tutup")
                 }
               }
 
@@ -270,12 +328,17 @@ fun AuthScreen(
               Button(
                 onClick = {
                   errorMessage = null
+                  onClearExternalError()
                   if (email.isBlank() || password.isBlank()) {
-                    errorMessage = "Email dan password wajib diisi."
+                    val msg = "Email dan password wajib diisi."
+                    errorMessage = msg
+                    onReportExternalError(msg)
                     return@Button
                   }
                   if (password.length < 6) {
-                    errorMessage = "Password minimal 6 karakter."
+                    val msg = "Password minimal 6 karakter."
+                    errorMessage = msg
+                    onReportExternalError(msg)
                     return@Button
                   }
                   isLoading = true
@@ -283,6 +346,7 @@ fun AuthScreen(
                     try {
                       if (isRegisterMode) {
                         Firebase.auth.createUserWithEmailAndPassword(email.trim(), password).await()
+                        onReportExternalSuccess("Akun berhasil dibuat, menunggu persetujuan Admin.")
                       } else {
                         Firebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
                       }
@@ -290,12 +354,14 @@ fun AuthScreen(
                       ensureUserDocAndLogin(onAuthSuccess)
                     } catch (e: Exception) {
                       isLoading = false
-                      errorMessage = when {
+                      val msg = when {
                         e.message?.contains("already in use") == true -> "Email sudah terdaftar, silakan login."
                         e.message?.contains("invalid-credential") == true -> "Email / password salah."
                         e.message?.contains("invalid-email") == true -> "Format email tidak valid."
                         else -> e.localizedMessage ?: "Gagal masuk."
                       }
+                      errorMessage = msg
+                      onReportExternalError(msg)
                     }
                   }
                 },
@@ -317,6 +383,8 @@ fun AuthScreen(
                 onClick = {
                   isRegisterMode = !isRegisterMode
                   errorMessage = null
+                  onClearExternalError()
+                  onSetSelfRegisteringCustomer(isRegisterMode)
                 },
                 modifier = Modifier.fillMaxWidth()
               ) {
@@ -332,6 +400,7 @@ fun AuthScreen(
               Button(
                 onClick = {
                   errorMessage = null
+                  onClearExternalError()
                   isLoading = true
                   onGoogleSignInClicked(
                     context = context,
@@ -343,6 +412,7 @@ fun AuthScreen(
                     onAuthError = { msg ->
                       isLoading = false
                       errorMessage = msg
+                      onReportExternalError(msg)
                     },
                     scope = scope,
                     onAuthCancelled = { isLoading = false }
